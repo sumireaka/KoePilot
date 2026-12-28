@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A bounded, flat JSON grammar. Match only at the start of the envelope
     // or immediately after the last step. Never search for an object in prose.

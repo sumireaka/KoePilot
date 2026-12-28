@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Raised when a multi-char Unicode type stream is interrupted mid-flight so the
     // planner never blindly re-types over a partial draft.

@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class ParityTests
     {
@@ -376,7 +376,7 @@ namespace AirCue.Windows
 
         static void TestLongTermMemory()
         {
-            string file = Path.Combine(Path.GetTempPath(), "aircue-mem-" + Guid.NewGuid().ToString("N") + ".dat");
+            string file = Path.Combine(Path.GetTempPath(), "koepilot-mem-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
                 Check(LongTermMemoryStore.Validate("workflow_style", "剪辑偏爱快节奏蒙太奇") != null, "valid preference");
@@ -560,8 +560,8 @@ namespace AirCue.Windows
 
         static void TestProfilesStatusAndTimeline()
         {
-            string f = Path.Combine(Path.GetTempPath(), "aircue-prof-" + Guid.NewGuid().ToString("N") + ".dat");
-            string logDir = Path.Combine(Path.GetTempPath(), "aircue-logs-" + Guid.NewGuid().ToString("N"));
+            string f = Path.Combine(Path.GetTempPath(), "koepilot-prof-" + Guid.NewGuid().ToString("N") + ".dat");
+            string logDir = Path.Combine(Path.GetTempPath(), "koepilot-logs-" + Guid.NewGuid().ToString("N"));
             try
             {
                 var p = new Preferences {

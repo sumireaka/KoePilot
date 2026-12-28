@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Automation;
 using Point = System.Windows.Point;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Local first step inspired by SayHand's quick branch. Hypotheses may
     // retrieve UI metadata; the worker never clicks, sends keys or takes images.
@@ -22,7 +22,7 @@ namespace AirCue.Windows
 
         static readonly SemaphoreSlim Slot=new SemaphoreSlim(1,1);
         static readonly Regex Exact=new Regex(
-            @"^(?:(?:小助手|小cue|aircue|你能不能|能不能|麻烦你?|请你?|帮我|给我|请问)[，,]*)*"+
+            @"^(?:(?:小助手|小koe|koepilot|你能不能|能不能|麻烦你?|请你?|帮我|给我|请问)[，,]*)*"+
             @"(?:点一下|点开|点击|单击|点下|按一下|按下|点)(?:一下)?(?:那个|这个)?[「“""]?"+
             @"(设置|展开|展开全部|收起|更多|返回|放大|缩小|上一页|下一页|上一集|下一集|倍速|字幕|弹幕|画质|清晰度|全屏|退出全屏|网页全屏|评论区|选集|播放|暂停)"+
             @"[」”""]?(?:这个)?(?:按钮|图标)?(?:好吗|吧|一下)?[，,。！!]*$",RegexOptions.IgnoreCase);

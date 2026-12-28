@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal enum CloseTarget
     {

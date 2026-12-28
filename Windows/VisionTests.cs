@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class VisionTests
     {

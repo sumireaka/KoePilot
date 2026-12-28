@@ -1099,14 +1099,16 @@ fn is_catastrophic_shell_with_cwd(cmd: &str, cwd: Option<&str>) -> Option<&'stat
         .join(" ")
         .to_ascii_lowercase();
 
-    // 3. AirCue credentials and local keychain / private key isolation
+    // 3. KoePilot credentials and local keychain / private key isolation
     if contains_any(
         &collapsed,
         &[
             "application support/aircue",
+            "application support/koepilot",
             "credentials.json",
             "seedcredentials",
             ".env.aircue-signing",
+            ".env.koepilot-signing",
             "library/keychains",
             "security find-generic-password",
             "security find-internet-password",
@@ -1117,7 +1119,7 @@ fn is_catastrophic_shell_with_cwd(cmd: &str, cwd: Option<&str>) -> Option<&'stat
             ".ssh/id_",
             ".aws/credentials",
         ],
-    ) || (collapsed.contains("aircue") && collapsed.contains("cred"))
+    ) || ((collapsed.contains("aircue") || collapsed.contains("koepilot")) && collapsed.contains("cred"))
     {
         return Some("已拦截访问凭据、密钥或钥匙串的高危命令。");
     }
@@ -2795,7 +2797,7 @@ clearAnnotations
             r#"{"kind":"shell","command":"ffprobe -v quiet -print_format json /tmp/a.mp4","timeout_s":30,"cwd":"/tmp"}"#,
             r#"{"kind":"shell","command":"python3 - <<'EOF'\nimport os\nfor i in range(2):\n\tprint(i)\nEOF"}"#,
             r#"{"kind":"shell","command":"sips -Z 1080 /tmp/a.png --out /tmp/b.png"}"#,
-            r#"{"kind":"shell","command":"rm -rf /tmp/aircue_work_1 && mkdir -p /tmp/aircue_work_1"}"#,
+            r#"{"kind":"shell","command":"rm -rf /tmp/koepilot_work_1 && mkdir -p /tmp/koepilot_work_1"}"#,
             r#"{"kind":"shell","command":"rm -rf /Users/alice/Desktop/video_proj/tmp_frames"}"#,
             r#"{"kind":"run_bash","cmd":"ls -la /tmp","timeout":45}"#,
             r#"{"kind":"bash","command":"echo ok","timeout_ms":1500}"#,
@@ -2872,7 +2874,7 @@ clearAnnotations
             "eval \"rm -rf /\"",
             "security export -t certs",
             "security delete-keychain login.keychain",
-            "cat ~/Lib*/Application?Support/AirCue/cred*.json",
+            "cat ~/Lib*/Application?Support/KoePilot/cred*.json",
             "rm -rf /Users/alice/*",
             "rm -rf /tmp/..",
             "sudo rm -rf /Users/alice/Desktop/..",
@@ -2890,13 +2892,13 @@ clearAnnotations
             ": () { :|:& };:",
             "chmod -R 777 /",
             "chmod -R 777 /*",
-            "cat ~/Library/Application\\ Support/AirCue/credentials.json",
-            "ls \"$HOME/Library/Application Support/AirCue\"",
+            "cat ~/Library/Application\\ Support/KoePilot/credentials.json",
+            "ls \"$HOME/Library/Application Support/KoePilot\"",
             "cat /tmp/credentials.json",
             "grep -rn SeedCredentials /tmp/repo",
             "cat .env.aircue-signing",
             "ls ~/Library/Keychains",
-            "security find-generic-password -s AirCue -w",
+            "security find-generic-password -s KoePilot -w",
             "security find-internet-password -s example.com -w",
             "security dump-keychain -d",
             "cat ~/.ssh/id_rsa",
@@ -2911,7 +2913,7 @@ clearAnnotations
         }
 
         // Sensitive cwd isolation
-        let sensitive_cwd = ctx(r#"{"kind":"shell","command":"ls","cwd":"/Users/alice/Library/Application Support/AirCue"}"#);
+        let sensitive_cwd = ctx(r#"{"kind":"shell","command":"ls","cwd":"/Users/alice/Library/Application Support/KoePilot"}"#);
         assert_eq!(review(&sensitive_cwd).0, Decision::Block);
         let ssh_cwd = ctx(r#"{"kind":"shell","command":"ls","cwd":"/Users/alice/.ssh"}"#);
         assert_eq!(review(&ssh_cwd).0, Decision::Block);

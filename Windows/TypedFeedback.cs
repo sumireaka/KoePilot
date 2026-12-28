@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Only retain the control identity and whether the requested value matched.
     // A field's actual contents must never enter frame history or the timeline.

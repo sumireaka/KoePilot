@@ -1,6 +1,6 @@
 using System;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class TypedFeedbackTests
     {

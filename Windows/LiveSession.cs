@@ -3,7 +3,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal enum LivePhase
     {

@@ -10,7 +10,7 @@ using System.Windows.Automation.Text;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A local recognizer supplies timed transcript events. The optional Notepad
     // path uses real CAMPPlus inference with a disposable evaluation profile.
@@ -36,7 +36,7 @@ namespace AirCue.Windows
         internal static int Run(string samples)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var path = Path.Combine(Path.GetTempPath(), "AirCue-Steer-" + Guid.NewGuid().ToString("N") + ".dat");
+            var path = Path.Combine(Path.GetTempPath(), "KoePilot-Steer-" + Guid.NewGuid().ToString("N") + ".dat");
             var handle = samples == null ? IntPtr.Zero : Desktop.Foreground();
             using (var server = new DualBrainTests.MockChatServer())
             try
@@ -119,7 +119,7 @@ namespace AirCue.Windows
             }
             else
             {
-                const string title = "AirCue-Horizon-Test";
+                const string title = "KoePilot-Horizon-Test";
                 var window = AutomationElement.FromHandle(handle);
                 int pid = window.Current.ProcessId;
                 using (var process = Process.GetProcessById(pid))

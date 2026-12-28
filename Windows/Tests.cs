@@ -6,7 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class Tests
     {
@@ -16,7 +16,7 @@ namespace AirCue.Windows
             // Unit and panel tests exercise the real Vision client through local
             // loopback servers. Never let synthetic test usage reach the user's
             // real cost ledger.
-            string testCostPath = Path.Combine(Path.GetTempPath(), "aircue-test-costs-" + Guid.NewGuid().ToString("N") + ".jsonl");
+            string testCostPath = Path.Combine(Path.GetTempPath(), "koepilot-test-costs-" + Guid.NewGuid().ToString("N") + ".jsonl");
             CostLedger.Current = new CostLedger(testCostPath);
             AppDomain.CurrentDomain.ProcessExit += delegate {
                 try { if (File.Exists(testCostPath)) File.Delete(testCostPath); } catch (Exception) { }
@@ -300,7 +300,7 @@ namespace AirCue.Windows
 
         static void Protection()
         {
-            string f = Path.Combine(Path.GetTempPath(), "aircue-" + Guid.NewGuid().ToString("N") + ".dat");
+            string f = Path.Combine(Path.GetTempPath(), "koepilot-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
                 var demo = new Preferences {
@@ -384,7 +384,7 @@ namespace AirCue.Windows
             d.Action = new AgentAction { Kind = "key", Key = "ctrl+v" };
             Check(Policy.BlockReason("paste", "", d, false) != null, "Clipboard");
 
-            string historyFile = Path.Combine(Path.GetTempPath(), "aircue-history-" + Guid.NewGuid().ToString("N") + ".dat");
+            string historyFile = Path.Combine(Path.GetTempPath(), "koepilot-history-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
                 var history = new RunHistoryStore(historyFile);

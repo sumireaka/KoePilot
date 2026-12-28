@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Flat snapshot for the settings UI and tests. Money is CNY and always estimated
     // from the input/output rates stored with each call. Clear() keeps the configured
@@ -32,7 +32,7 @@ namespace AirCue.Windows
     {
         public static readonly string StorePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AirCue", "costs.jsonl");
+            "KoePilot", "costs.jsonl");
 
         // Token counts are far below 2^53; this keeps sums and JSON round-trips exact.
         const long MaxTokens = 9007199254740992L;
@@ -138,7 +138,7 @@ namespace AirCue.Windows
                 {
                     string what = writeFailed && readFailed ? "读写" : (readFailed ? "读取" : "写入");
                     string message = "成本账本" + what + "失败，无法确认剩余预算，为避免超额已暂停模型调用。"
-                        + "请检查磁盘空间与 " + path + " 的访问权限；修复后重启 AirCue 或清除成本账本";
+                        + "请检查磁盘空间与 " + path + " 的访问权限；修复后重启 KoePilot 或清除成本账本";
                     if (lastError.Length > 0) message += "（" + lastError + "）";
                     throw new InvalidOperationException(message + "。");
                 }

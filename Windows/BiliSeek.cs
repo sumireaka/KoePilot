@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Final fallback for a visible Bilibili video with no writable media session
     // or time slider. Preserve the current BV/av/episode and part, not tracking

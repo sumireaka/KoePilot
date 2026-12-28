@@ -2,7 +2,7 @@ using System;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A revision cancels work immediately. Only a complete final can start
     // a new command. Quoted/dictated text is content, not a cancellation cue.

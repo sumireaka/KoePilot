@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class DualBrainTests
     {

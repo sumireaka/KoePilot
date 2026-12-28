@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class PointerLeaseTests
     {
@@ -69,7 +69,7 @@ namespace AirCue.Windows
             Check(parkedClick.Hide && parkedClick.Warp == new Point(10, 10), "clicking a parked pointer returns it");
             Check(click.End() == null, "parked click releases the loan");
 
-            // AirCue-specific takeover and hold flags.
+            // KoePilot-specific takeover and hold flags.
             var guard = new PointerLease();
             guard.Begin(() => new Point(50, 50), 100000);
             guard.OnMove(20, 0, PointerLease.NowMs);
@@ -88,7 +88,7 @@ namespace AirCue.Windows
             releasing.Begin(() => new Point(30, 30), 100000);
             releasing.Park();
             Check(releasing.ReleaseParked() && !releasing.IsHeld && !releasing.TakeoverPending,
-                "parked pointer can be released for AirCue's own HUD");
+                "parked pointer can be released for KoePilot's own HUD");
             Check(!releasing.ReleaseParked(), "release is one-shot");
 
             var extend = new PointerLease();

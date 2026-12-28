@@ -9,7 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Interactive panel integration test for the Skydive top floating capsule HUD,
     // one-time Live consent, live transcripts, PTT toggle, Launcher command pill, and Settings card.
@@ -20,7 +20,7 @@ namespace AirCue.Windows
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var server = new TcpListener(IPAddress.Loopback, 0);
             var director = new TcpListener(IPAddress.Loopback, 0);
-            var path = Path.Combine(Path.GetTempPath(), "AirCue-" + Guid.NewGuid().ToString("N") + ".dat");
+            var path = Path.Combine(Path.GetTempPath(), "KoePilot-" + Guid.NewGuid().ToString("N") + ".dat");
             server.Start();
             director.Start();
             try

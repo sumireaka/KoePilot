@@ -2,7 +2,7 @@ using System;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Local zero-latency voice intent routing, in-page search detection, and video/media crosstalk filtering.
     internal static class SkydiveVoice
@@ -31,12 +31,12 @@ namespace AirCue.Windows
         // Explicit user-to-assistant wake/request cues required when external media (like Douyin
         // video playback) is actively sounding through speakers, preventing video narration crosstalk.
         static readonly Regex WakeUserAddress = new Regex(
-            @"^(aircue|小助手|助手|小cue|帮我|帮忙|请帮我|请帮忙|麻烦你|麻烦帮|请你|请把|给我|(?:请问)?你?(?:能不能|可不可以|可以|能否|能)\s*(?:帮我|给我|把))",
+            @"^(koepilot|小助手|助手|小koe|帮我|帮忙|请帮我|请帮忙|麻烦你|麻烦帮|请你|请把|给我|(?:请问)?你?(?:能不能|可不可以|可以|能否|能)\s*(?:帮我|给我|把))",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         // Broader direct command starts used to distinguish user commands from long video monologues.
         static readonly Regex DirectUserAddress = new Regex(
-            @"^(aircue|小助手|助手|小cue|帮我|帮忙|请帮我|麻烦|请你|请把|把|打开|关掉|关闭|退出|搜索|搜一下|搜一搜|在.{1,10}(搜|查|找|点)|" +
+            @"^(koepilot|小助手|助手|小koe|帮我|帮忙|请帮我|麻烦|请你|请把|把|打开|关掉|关闭|退出|搜索|搜一下|搜一搜|在.{1,10}(搜|查|找|点)|" +
             @"点击|输入|打字|往下|往上|向下|向上|停下|停止|暂停|继续|取消|切换到|切到|回到|" +
             @"全屏|退出全屏|取消全屏|最大化|最小化|播放|看|选|跳到|快进|快退|静音|音量)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -50,7 +50,7 @@ namespace AirCue.Windows
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         static readonly Regex SiteSearchCommand = new Regex(
-            @"^(?:(?:aircue|小助手|小cue|请|你能不能|能不能|帮我|麻烦你|给我|去|在|到|打开|用))*" +
+            @"^(?:(?:koepilot|小助手|小koe|请|你能不能|能不能|帮我|麻烦你|给我|去|在|到|打开|用))*" +
             @"(?:b站|哔哩哔哩|bilibili|抖音|小红书|知乎|微博|淘宝|京东|油管|youtube)(?:里面|里边|里|上|中|内)?" +
             @"(?:搜(?:索|一下|一搜)?|找一下|查一下)(?!索?结果|索?框|索?历史|索?记录|索?功能|索?不到).+",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

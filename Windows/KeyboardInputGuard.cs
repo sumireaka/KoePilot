@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // 4-tier accessibility surface capability (ported from macOS v0.6.4 KeyboardInputGuard.swift).
     internal enum AXSurfaceCapability

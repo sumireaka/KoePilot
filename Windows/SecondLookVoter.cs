@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Consensus voter for concurrent small-target zoomed second-look verification.
     // Ported from SayHand v0.2.0 src/vision.rs::SecondLook including PR #14 fix (b1a8445):

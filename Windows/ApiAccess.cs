@@ -2,7 +2,7 @@ using System;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Detects references to API keys, access tokens, and credential-management
     // controls/titles in both Chinese and English (including camelCase/snake_case

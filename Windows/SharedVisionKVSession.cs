@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Option A append-only shared vision KV session (ported from macOS AirCue
     // v0.6.0 SharedVisionKVSession):

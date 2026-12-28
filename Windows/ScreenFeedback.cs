@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A frame may outlive its original window while a model is responding.
     internal sealed class FocusChanged : InvalidOperationException

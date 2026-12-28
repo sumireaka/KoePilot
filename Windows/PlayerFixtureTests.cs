@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Only the generated slider on this test window is ever passed to the
     // adapter. No key/mouse injection, network, microphone or audio playback.
@@ -25,7 +25,7 @@ namespace AirCue.Windows
             AutomationProperties.SetHelpText(volume,"音量 42%");
             slider.ValueChanged+=delegate{AutomationProperties.SetHelpText(slider,PlaybackCommand.Stamp(slider.Value)+" / 20:00");};
             var panel=new StackPanel {Margin=new Thickness(15)};
-            panel.Children.Add(new TextBlock{Text="AirCue • Local test timeline"});
+            panel.Children.Add(new TextBlock{Text="KoePilot • Local test timeline"});
             var bar=new ToolBar();
             var address=new TextBox{Width=315,Text="https://www.bilibili.com/video/BV1Ab4y1J7K4/?p=2&t=7"};
             AutomationProperties.SetName(address,"地址和搜索栏");
@@ -33,7 +33,7 @@ namespace AirCue.Windows
             panel.Children.Add(bar);
             panel.Children.Add(slider);
             panel.Children.Add(volume);
-            var w=new Window{Title="AirCue fixture "+Guid.NewGuid().ToString("N"),Width=500,Height=260,Content=panel,Topmost=true};
+            var w=new Window{Title="KoePilot fixture "+Guid.NewGuid().ToString("N"),Width=500,Height=260,Content=panel,Topmost=true};
             w.Show();
             w.Activate();
             slider.Focus();

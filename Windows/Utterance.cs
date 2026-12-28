@@ -1,7 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class Utterance
     {
@@ -15,7 +15,7 @@ namespace AirCue.Windows
             @"^不是这个|^不是那个|^不是这样|我没让你|我没叫你|\b(do not|never|don['’]?t)\b",
             RegexOptions.IgnoreCase);
         static readonly Regex Report = new Regex(@"为什么|为啥|怎么|如何|是不是|是否|哪里|在哪|几分钟了|多少分钟|能做什么|已经|刚才.*(?:了|没)|没反应|没听懂|失败了|没成功|说过|什么意思|打开了吗|点了吗|怎么回事|有没有|\b(how|why|where|whether|did you|can i|should i|what if|i just|already|i tried)\b",RegexOptions.IgnoreCase);
-        static readonly Regex Courtesy = new Regex(@"^(?:(?:好的?|那个|嗯|请问|麻烦|麻烦你|请|请你|你能不能|能不能|你?可不可以|能否|能|可以|你可以|你能|帮我|帮忙|给我|小助手|小cue|aircue)[\s,，、]*)+",RegexOptions.IgnoreCase);
+        static readonly Regex Courtesy = new Regex(@"^(?:(?:好的?|那个|嗯|请问|麻烦|麻烦你|请|请你|你能不能|能不能|你?可不可以|能否|能|可以|你可以|你能|帮我|帮忙|给我|小助手|小koe|koepilot)[\s,，、]*)+",RegexOptions.IgnoreCase);
         static readonly Regex Imperative = new Regex(
             @"^(?:给我|帮我|请|麻烦)?(?:把.{1,24}(?:放|拉|调|变|拖|移|删|收|删掉|转|加|缩|做|整理|换|改|设|配|翻|挪|清|播|显示|隐藏)|" +
             @"点(?:开|下|一下|第|这个|那个|上|下|左|右|中间)|选(?:择|一下|中|第|左|右|上|下|这个|那个)|" +
@@ -48,7 +48,7 @@ namespace AirCue.Windows
             string s=Plain(text);
             bool trailingQ = Regex.IsMatch(text ?? "", @"[?？]\s*$");
             if (!trailingQ && !Report.IsMatch(s) &&
-                Regex.IsMatch(s,@"^(?:(?:请|请你|给我|帮我|麻烦你?|小助手|小cue|aircue)[\s，,]*)*(?:把.{1,22}(?:关了|开了|打开了|退了|清了|停了|静音了|放大了|缩小了|最大化了|最小化了|全屏了)|(?:关了|退了|打开了)(?:它|这个|那个|当前窗口|当前页|弹窗|全屏))$",RegexOptions.IgnoreCase))
+                Regex.IsMatch(s,@"^(?:(?:请|请你|给我|帮我|麻烦你?|小助手|小koe|koepilot)[\s，,]*)*(?:把.{1,22}(?:关了|开了|打开了|退了|清了|停了|静音了|放大了|缩小了|最大化了|最小化了|全屏了)|(?:关了|退了|打开了)(?:它|这个|那个|当前窗口|当前页|弹窗|全屏))$",RegexOptions.IgnoreCase))
                 return false;
             // Multi-clause speech where the user notes what went wrong and then states a direct command
             // (e.g. "怎么又关掉了，帮我重新打开" / "刚才没打开，再试一次").
@@ -77,7 +77,7 @@ namespace AirCue.Windows
             return Imperative.IsMatch(body) || PlaybackCommand.Parse(text)!=null;
         }
         static readonly Regex RequestLead = new Regex(
-            @"^(?:(?:好的?|那个|嗯|小助手|小cue|aircue|我想让你|我需要你|我要你|麻烦你?|请你?|你?(?:能不能|可不可以|能否|可以|能)|你?帮我|帮忙|给我|替我|我想要|我想|我要)[\s，,、]*)+",
+            @"^(?:(?:好的?|那个|嗯|小助手|小koe|koepilot|我想让你|我需要你|我要你|麻烦你?|请你?|你?(?:能不能|可不可以|能否|可以|能)|你?帮我|帮忙|给我|替我|我想要|我想|我要)[\s，,、]*)+",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(80));
 
         internal static string RequestBody(string text)

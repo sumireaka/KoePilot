@@ -5,13 +5,13 @@ using System.Text;
 using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // One local profile per Windows account, independent of the API profile.
     internal static class Voiceprint
     {
         const int Dim=192;
-        static readonly byte[] Purpose=Encoding.UTF8.GetBytes("AirCue:campplus-zh-16k:v1");
+        static readonly byte[] Purpose=Encoding.UTF8.GetBytes("KoePilot:campplus-zh-16k:v1");
         internal static string PathFor(string settings)
         {
             return settings+".speaker";

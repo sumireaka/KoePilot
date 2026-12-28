@@ -9,7 +9,7 @@ Push-Location $PSScriptRoot
 try {
     $bin = Join-Path $PSScriptRoot $(if ($Staging) { 'obj\stage' } else { 'bin' })
     $null = New-Item -ItemType Directory -Force -Path $bin
-    $exe = Join-Path $bin 'AirCue.exe'
+    $exe = Join-Path $bin 'KoePilot.exe'
     # Only the loader and managed SDK ship with the app. Edge supplies the WebRTC runtime.
     $version = '1.0.4402.50'
     $expected = 'CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B'
@@ -58,7 +58,7 @@ try {
         'System.Security', 'System.Xaml', 'WPF\WindowsBase', 'WPF\PresentationCore',
         'WPF\PresentationFramework', 'WPF\System.Speech', 'WPF\UIAutomationClient', 'WPF\UIAutomationTypes')
     $flags = @('/nologo', '/langversion:5', '/codepage:65001', '/optimize+', '/platform:x64', '/warn:4',
-        '/win32manifest:AirCue.manifest', '/resource:Panel.xaml,Panel.xaml', '/resource:Peer.html,Peer.html',
+        '/win32manifest:KoePilot.manifest', '/resource:Panel.xaml,Panel.xaml', '/resource:Peer.html,Peer.html',
         '/win32icon:AirCue.ico', "/r:$bin\Microsoft.Web.WebView2.Core.dll")
     $flags += $refs | ForEach-Object { '/r:' + (Join-Path $framework ($_ + '.dll')) }
     # Project Windows.Media.Control for local playback. No browser extension or SDK.
@@ -97,8 +97,8 @@ try {
             & $node.Source .\MicGateTests.js
             if ($LASTEXITCODE) { throw 'Microphone gate tests failed.' }
         } else { Write-Warning 'Node.js missing. Skipping synthetic microphone tests.' }
-        $runner = Join-Path $bin 'AirCue.Tests.exe'
-        & $csc @flags /target:exe /main:AirCue.Windows.Tests "/out:$runner" *.cs
+        $runner = Join-Path $bin 'KoePilot.Tests.exe'
+        & $csc @flags /target:exe /main:KoePilot.Windows.Tests "/out:$runner" *.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed.' }
         & $runner
         if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
@@ -106,7 +106,7 @@ try {
     if ($Package) {
         $dist = Join-Path $PSScriptRoot 'dist'
         $null = New-Item -ItemType Directory -Force -Path $dist
-        $zip = Join-Path $dist 'AirCue-Windows-x64.zip'
+        $zip = Join-Path $dist 'KoePilot-Windows-x64.zip'
         $licenses = @('..\LICENSE','..\NOTICE','..\LICENSE-MIT','..\LICENSE-APACHE') | Where-Object { Test-Path -LiteralPath $_ }
         if ($licenses.Count -eq 0) { throw 'Missing root LICENSE file.' }
         $payload = @($exe,$core,'README.md','SayHand-LICENSE.txt','install.ps1','uninstall.ps1') + $licenses

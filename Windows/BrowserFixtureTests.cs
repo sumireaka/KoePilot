@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static partial class Desktop
     {
@@ -27,12 +27,12 @@ namespace AirCue.Windows
             var chrome=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                 @"Google\Chrome\Application\chrome.exe");
             if (!File.Exists(chrome)) { Console.Error.WriteLine("Chrome x64 is required."); return 2; }
-            string tag="AirCue-"+Guid.NewGuid().ToString("N");
+            string tag="KoePilot-"+Guid.NewGuid().ToString("N");
             string dir=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","obj",tag));
             Directory.CreateDirectory(dir);
             string file=Path.Combine(dir,"player.html");
             File.WriteAllText(file,"<!doctype html><meta charset=utf-8><title>"+tag+" - 哔哩哔哩</title>"+
-                "<p>AirCue — offline / UI Automation</p><input type=range min=0 max=1200 value=93 style='width:430px' "+
+                "<p>KoePilot — offline / UI Automation</p><input type=range min=0 max=1200 value=93 style='width:430px' "+
                 "aria-label='播放进度 01:33 / 20:00'><input type=range min=0 max=100 value=42 aria-label='音量'><br>"+
                 "<button style='width:150px;height:46px' onclick='this.innerText=String(++window.count)'>设置</button>"+
                 "<button>更多</button><button>更多</button><script>window.count=0</script>"+

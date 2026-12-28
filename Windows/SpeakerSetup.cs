@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Controls;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed partial class PanelController
     {

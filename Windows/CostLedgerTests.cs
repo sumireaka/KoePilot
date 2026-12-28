@@ -6,14 +6,14 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Offline tests for CostLedger: usage parsing, pricing, budgets, JSONL
     // persistence, malformed lines, clear, write/read failures and concurrency.
     // Only temporary paths are used; nothing reads user preferences or the network.
     internal static class CostLedgerTests
     {
-        static readonly string Root = Path.Combine(Path.GetTempPath(), "aircue-cost-" + Guid.NewGuid().ToString("N"));
+        static readonly string Root = Path.Combine(Path.GetTempPath(), "koepilot-cost-" + Guid.NewGuid().ToString("N"));
 
         static void Check(bool ok, string why)
         {

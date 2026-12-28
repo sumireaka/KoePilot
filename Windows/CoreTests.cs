@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class CoreTests
     {
@@ -57,7 +57,7 @@ namespace AirCue.Windows
             using (var ms = new MemoryStream())
             {
                 graphics.Clear(Color.White);
-                graphics.DrawString("AirCue HOME",font,Brushes.Black,40,14);
+                graphics.DrawString("KoePilot HOME",font,Brushes.Black,40,14);
                 bmp.Save(ms,System.Drawing.Imaging.ImageFormat.Jpeg);
                 var data = ms.ToArray();
                 var t = System.Threading.Tasks.Task.Run(() => Alignment.Read(data, CancellationToken.None));

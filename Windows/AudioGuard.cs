@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
-    // Monitors active Windows WASAPI audio render sessions (excluding AirCue itself)
+    // Monitors active Windows WASAPI audio render sessions (excluding KoePilot itself)
     // to detect when external apps (Edge/Chrome/Douyin/Bilibili/Music) are playing audio
     // through speakers, and optionally ducks their volume while the user speaks.
     internal sealed class AudioGuard : IDisposable
@@ -175,8 +175,8 @@ namespace AirCue.Windows
             ownWebViewPids.Add((uint)OwnPid);
             try
             {
-                // Identify WebView2 child audio processes owned by AirCue so we never treat
-                // AirCue's own TTS playback as external media!
+                // Identify WebView2 child audio processes owned by KoePilot so we never treat
+                // KoePilot's own TTS playback as external media!
                 foreach (var p in Process.GetProcessesByName("msedgewebview2"))
                 {
                     try

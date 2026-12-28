@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // ==================== 1. AudioInputGuardPolicy (v0.6.2) ====================
     internal enum AudioSuppressionReason { None, PhysicalTyping, ScreenLocked }
@@ -30,7 +30,7 @@ namespace AirCue.Windows
             if (!speechActive && TypingHoldoffSeconds > 0 &&
                 secondsSincePhysicalKeyDown >= 0.0 && secondsSincePhysicalKeyDown < TypingHoldoffSeconds)
             {
-                // Defense-in-depth: ignore AirCue's own synthetic keystrokes within 80ms tolerance.
+                // Defense-in-depth: ignore KoePilot's own synthetic keystrokes within 80ms tolerance.
                 if (secondsSinceSyntheticKeyDown >= 0.0 &&
                     secondsSinceSyntheticKeyDown < TypingHoldoffSeconds &&
                     Math.Abs(secondsSincePhysicalKeyDown - secondsSinceSyntheticKeyDown) <= SyntheticCorrelationToleranceSeconds)

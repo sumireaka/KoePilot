@@ -2,7 +2,7 @@ using System;
 using System.Windows.Automation;
 using System.Windows.Automation.Text;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class AutocompleteCheck
     {

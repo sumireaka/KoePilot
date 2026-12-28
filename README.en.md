@@ -1,4 +1,4 @@
-# AirCue for Windows · Native Windows x64 Port
+# KoePilot for Windows · Native Windows x64 Port
 
 Real-time voice & vision autonomous desktop agent for Windows 10/11, built with **.NET Framework 4.8 + WPF + Win32 + Windows UI Automation + WebView2 + shared Rust safety kernel**. Zero extra runtime installation — extract and run.
 
@@ -30,8 +30,8 @@ Real-time voice & vision autonomous desktop agent for Windows 10/11, built with 
 
 ## Quick Start
 
-1. Download **`AirCue-Windows-0.6.5-rc.2-x64.zip`** from GitHub Releases and extract it to its own folder.
-2. Run `AirCue.exe` (this release candidate is unsigned; click *More info → Run anyway* if SmartScreen appears).
+1. Download **`KoePilot-Windows-0.6.5-rc.2-x64.zip`** from GitHub Releases and extract it to its own folder.
+2. Run `KoePilot.exe` (this release candidate is unsigned; click *More info → Run anyway* if SmartScreen appears).
 3. Open Settings from the floating capsule to configure your vision model and realtime voice API key.
 4. Press `Alt + Space` for live voice or `Ctrl + Alt + Space` for text input; press **`Esc`** anytime to stop immediately.
 

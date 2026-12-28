@@ -9,7 +9,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using RectI = System.Drawing.Rectangle;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A separate click-through layered window, placed in physical monitor coordinates.
     internal sealed class Annotation : IDisposable
@@ -249,7 +249,7 @@ namespace AirCue.Windows
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(statusDot);
             titleRow.Children.Add(new TextBlock {
-                Text = awaitingConfirmation ? "已核实要点 · 待你确认" : "AirCue 核实要点",
+                Text = awaitingConfirmation ? "已核实要点 · 待你确认" : "KoePilot 核实要点",
                 Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
                 FontFamily = new FontFamily("Microsoft YaHei UI"), FontWeight = FontWeights.SemiBold, FontSize = 13
             });

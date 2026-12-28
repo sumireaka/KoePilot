@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Pure local deterministic 1:1 pixel buffer for visual caret & local edit-state detection.
     // Ported from macOS v0.6.4 VisualCaretDetector.swift.

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class AsrFixture
     {

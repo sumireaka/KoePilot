@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Port of macOS AirCue v0.6.0 GoalReport / GoalChecklistState:
     // - The first done report listing outcomes pins the item checklist for the

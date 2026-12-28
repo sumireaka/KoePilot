@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Verify the WGC source itself, not a successful GDI fallback. Use a
     // synthetic full-screen target and never print a user's window title.
@@ -12,7 +12,7 @@ namespace AirCue.Windows
         public static int Run()
         {
             var form = new Form {
-                Text = "AirCue WGC Probe", FormBorderStyle = FormBorderStyle.None,
+                Text = "KoePilot WGC Probe", FormBorderStyle = FormBorderStyle.None,
                 StartPosition = FormStartPosition.Manual, Bounds = Screen.PrimaryScreen.Bounds,
                 BackColor = Color.SteelBlue, TopMost = true
             };

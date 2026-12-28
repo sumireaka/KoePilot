@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Chat Completions streaming for DashScope, inspired by SayHand's
     // ChatStreamAdapter. A delta is never itself a desktop command.

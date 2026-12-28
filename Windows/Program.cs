@@ -7,15 +7,15 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 
-[assembly: AssemblyTitle("AirCue for Windows")]
-[assembly: AssemblyProduct("AirCue")]
+[assembly: AssemblyTitle("KoePilot for Windows")]
+[assembly: AssemblyProduct("KoePilot")]
 [assembly: AssemblyDescription("Windows 桌面实时语音与视觉自主助手")]
 [assembly: AssemblyVersion("0.6.5.0")]
 [assembly: AssemblyFileVersion("0.6.5.2")]
-[assembly: AssemblyInformationalVersion(AirCue.Windows.Program.Release)]
+[assembly: AssemblyInformationalVersion(KoePilot.Windows.Program.Release)]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class Program
     {
@@ -91,8 +91,8 @@ namespace AirCue.Windows
             System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.SystemDefault;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             bool first;
-            using (var single = new Mutex(true, @"Local\AirCue.Windows.Panel", out first))
-            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\AirCue.Windows.Show"))
+            using (var single = new Mutex(true, @"Local\KoePilot.Windows.Panel", out first))
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\KoePilot.Windows.Show"))
             {
                 if (!first) { show.Set(); return 0; }
                 try
@@ -111,8 +111,8 @@ namespace AirCue.Windows
                 }
                 catch (Exception error)
                 {
-                    MessageBox.Show("AirCue 无法继续运行，请重启应用。\n" + error.GetType().Name,
-                        "AirCue", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show("KoePilot 无法继续运行，请重启应用。\n" + error.GetType().Name,
+                        "KoePilot", MessageBoxButton.OK, MessageBoxImage.Error);
                     return 1;
                 }
             }

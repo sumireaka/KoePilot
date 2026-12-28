@@ -18,7 +18,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed partial class PanelController : IDisposable
     {
@@ -147,7 +147,7 @@ namespace AirCue.Windows
             string memPath = settingsFile == null ? LongTermMemoryStore.StorePath : settingsFile + ".mem";
             longTermMemory = new LongTermMemoryStore(memPath);
             runHistory = new RunHistoryStore(settingsFile + ".history");
-            timeline = settingsFile == null ? new Timeline() : new Timeline(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "AirCue-TestLogs"));
+            timeline = settingsFile == null ? new Timeline() : new Timeline(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "KoePilot-TestLogs"));
             ExternalMediaProbe = delegate {
                 if (!useHardwareAudioProbe) return false;
                 audioGuard.SampleExternalPeak();
@@ -358,7 +358,7 @@ namespace AirCue.Windows
             });
             menu.Items.Add("打开诊断日志", null, delegate { OpenLogsFolder(); });
             menu.Items.Add(new Forms.ToolStripSeparator());
-            menu.Items.Add("退出 AirCue", null, delegate {
+            menu.Items.Add("退出 KoePilot", null, delegate {
                 closing = true;
                 EndLive("", false);
                 CancelPending();
@@ -366,13 +366,13 @@ namespace AirCue.Windows
             });
             tray = new Forms.NotifyIcon {
                 Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),
-                ContextMenuStrip = menu, Text = "AirCue · 实时语音桌面助手", Visible = true
+                ContextMenuStrip = menu, Text = "KoePilot · 实时语音桌面助手", Visible = true
             };
             tray.MouseClick += delegate(object sender, Forms.MouseEventArgs e) {
                 if (e.Button == Forms.MouseButtons.Left) ShowHudOnly();
             };
 
-            timeline.Record("app.start", "AirCue Windows v" + Program.Release + " Skydive HUD started");
+            timeline.Record("app.start", "KoePilot Windows v" + Program.Release + " Skydive HUD started");
             HookSystemEvents();
             if (keys != null)
             {
@@ -966,7 +966,7 @@ namespace AirCue.Windows
                 else if (pttMode) line = "对讲模式 · 按 Alt+空格 说话";
                 else if (live.Muted) line = "已静音 · 点麦克风恢复";
                 else if (!String.IsNullOrEmpty(liveUserLine)) line = liveUserLine;
-                else if (live.Phase == LivePhase.Speaking) line = "AirCue 正在回答…";
+                else if (live.Phase == LivePhase.Speaking) line = "KoePilot 正在回答…";
                 else line = "正在聆听，请直接说话…";
             }
             else if (speakerListenActive)
@@ -1127,7 +1127,7 @@ namespace AirCue.Windows
                     authority + "（" + provider + " · " + prefs.LiveModel + "）\n\n" +
                     (StreamingAsr.Enabled(prefs) ? "麦克风使用同一百炼账号的千问 3.1 独立转写，按音频时长另计费。\n" : "") +
                     screenHint + "\n接通后可随时开口打断，挂断或退出会立即关闭麦克风。\n\n现在开始通话吗？";
-                if (!ConfirmDialog("AirCue · 实时双向语音", prompt)) return;
+                if (!ConfirmDialog("KoePilot · 实时双向语音", prompt)) return;
                 try
                 {
                     prefs.LiveConsentHost = authority;

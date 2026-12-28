@@ -6,15 +6,15 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Local redacted JSONL diagnostic timeline (never stores screenshots, audio, or credentials).
-    // Automatically rotates and caps disk usage under %LOCALAPPDATA%\AirCue\Logs.
+    // Automatically rotates and caps disk usage under %LOCALAPPDATA%\KoePilot\Logs.
     internal sealed class Timeline : IDisposable
     {
         public static readonly string LogDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AirCue", "Logs");
+            "KoePilot", "Logs");
 
         const long DefaultMaxBytes = 200L * 1024 * 1024; // 200 MB cap
         const int DefaultMaxFiles = 40;
@@ -41,7 +41,7 @@ namespace AirCue.Windows
             this.maxBytes = Math.Max(4096, maxBytes);
             this.maxFiles = Math.Max(2, maxFiles);
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff");
-            filePath = Path.Combine(directory, "AirCue-" + stamp + ".jsonl");
+            filePath = Path.Combine(directory, "KoePilot-" + stamp + ".jsonl");
             try
             {
                 Directory.CreateDirectory(directory);
@@ -106,7 +106,7 @@ namespace AirCue.Windows
             {
                 if (!Directory.Exists(directory)) return;
                 var files = new DirectoryInfo(directory)
-                    .GetFiles("AirCue-*.jsonl")
+                    .GetFiles("KoePilot-*.jsonl")
                     .OrderBy(f => f.LastWriteTimeUtc)
                     .ToList();
                 long total = files.Sum(f => f.Length);

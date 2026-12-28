@@ -4,17 +4,17 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Low-level keyboard/mouse observer, inspired by SayHand's input_hook.rs
-    // (MIT, Lenfaa/sayhand). Hooks are passive unless AirCue is armed for an
+    // (MIT, Lenfaa/sayhand). Hooks are passive unless KoePilot is armed for an
     // automatic task or holds the pointer on loan:
     // - injected events (our own SendInput) are ignored;
     // - real clicks/wheels/keys during an armed task mean the user takes over;
     // - while the pointer is on loan, user movement is held back and added to
     //   the home point; a real click or wheel is swallowed so it can never hit
     //   the target the executor is borrowing the pointer for;
-    // - clicks/keys inside AirCue's own windows and the AirCue push-to-talk
+    // - clicks/keys inside KoePilot's own windows and the KoePilot push-to-talk
     //   hotkey (Alt+Space / Ctrl+Alt+Space) are never treated as takeover.
     internal static class InputHook
     {
@@ -86,7 +86,7 @@ namespace AirCue.Windows
                 lastError = "";
                 hookThread = new Thread(delegate(object state) { HookThread((ManualResetEventSlim)state); });
                 hookThread.IsBackground = true;
-                hookThread.Name = "AirCue input hook";
+                hookThread.Name = "KoePilot input hook";
                 hookThread.Start(signal);
                 if (!signal.Wait(3000))
                 {
@@ -226,12 +226,12 @@ namespace AirCue.Windows
             POINT current;
             if (!GetCursorPos(out current)) return false;
             int dx = point.X - current.X, dy = point.Y - current.Y;
-            // SetCursorPos (used by AirCue's smooth glide) and our own warp can
+            // SetCursorPos (used by KoePilot's smooth glide) and our own warp can
             // surface as a zero-delta move. They are not user motion.
             if (dx == 0 && dy == 0) return false;
             PointerLease lease = PointerLease.Current;
             // A parked pointer exists only to keep a hover menu open. If the
-            // user heads for AirCue's own HUD/settings, let their pointer through
+            // user heads for KoePilot's own HUD/settings, let their pointer through
             // so Pause / Stop / steering can be clicked without being hijacked.
             if (lease.IsParked && IsOwnWindowAt(point))
             {
@@ -260,7 +260,7 @@ namespace AirCue.Windows
                 }
                 return false;
             }
-            // Clicking AirCue's own HUD, stop/pause buttons or settings must
+            // Clicking KoePilot's own HUD, stop/pause buttons or settings must
             // keep working while an automatic task is running.
             if (IsOwnWindowAt(point)) return false;
             PointerLease lease = PointerLease.Current;
@@ -350,7 +350,7 @@ namespace AirCue.Windows
                 return true;
             }
             if (IsOwnForeground()) return false;
-            if (IsAirCueHotkey(vk)) return false;
+            if (IsKoePilotHotkey(vk)) return false;
             if (armed) lease.RequestTakeover();
             return false;
         }
@@ -403,7 +403,7 @@ namespace AirCue.Windows
             return false;
         }
 
-        static bool IsAirCueHotkey(int vk)
+        static bool IsKoePilotHotkey(int vk)
         {
             if (vk != 0x20) return false; // Space
             bool alt = (GetAsyncKeyState(0x12) & 0x8000) != 0;

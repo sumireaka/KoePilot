@@ -3,7 +3,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // These tests never open a microphone, contact a service, or require a language pack.
     internal static class VoiceTests

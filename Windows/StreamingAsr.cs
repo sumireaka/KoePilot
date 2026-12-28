@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // One recognizer per unmuted interval. It receives only the filtered PCM from
     // the existing WebView2 mic graph. Neither desktop frames nor loopback enter it.
@@ -71,7 +71,7 @@ namespace AirCue.Windows
                         format = "pcm", sample_rate = 16000, language_hints = new[] { "zh" },
                         keep_dialect = false, max_sentence_silence = silence, heartbeat = true,
                         vocabulary = new Dictionary<string, int> {
-                            { "AirCue", 2 }, { "哔哩哔哩", 2 }, { "记事本", 2 }, { "浏览器", 2 }
+                            { "KoePilot", 2 }, { "哔哩哔哩", 2 }, { "记事本", 2 }, { "浏览器", 2 }
                         }
                     },
                     input = new { }

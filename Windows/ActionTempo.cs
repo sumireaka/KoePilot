@@ -1,6 +1,6 @@
 using System;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Persisted indices also match the order on the settings page.
     internal enum ActionSpeed { Deliberate, Balanced, Fast }

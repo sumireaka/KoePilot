@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Same wire format and C ABI as Core/src/lib.rs. No model-controlled
     // permission, executable path, strict flag, process name or target role.

@@ -4,7 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // One-shot bounded WASAPI system speaker loopback recorder (16 kHz mono PCM16 WAV).
     // Captures external speaker output ONLY when explicitly requested by the user ("听外放"),

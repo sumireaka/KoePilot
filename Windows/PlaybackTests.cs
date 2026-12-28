@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class PlaybackTests
     {

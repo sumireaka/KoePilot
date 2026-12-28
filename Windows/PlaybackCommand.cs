@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Speech and the text launcher share a parser. Only a whole user request
     // qualifies. A model-provided timestamp never becomes a local seek.
@@ -18,7 +18,7 @@ namespace AirCue.Windows
         const string N = @"[0-9零〇一二两兩三四五六七八九十百千]+";
         static readonly Regex TimeParts = new Regex(@"^(?:(?<h>" + N + @")(?:个?小时|时))?(?:(?<m>" + N +
             @")(?:分(?:钟)?))?(?:(?<s>" + N + @")(?:秒(?:钟)?)?)?$");
-        static readonly Regex Prefix = new Regex(@"^(?:(?:那个|嗯|诶|好|好的|aircue|小助手|小cue|请问|你能不能|能不能|能否|你能|你可以|能帮我|可以|麻烦你|麻烦|请你|请|帮忙|帮我|给我|帮我把|把|将|让|这个|这段|这条|现在的|正在看的|当前|这部|这首|正在播放的|(?:在|浏览器里(?:的)?|网页上(?:的)?)?(?:b站|哔哩哔哩|bilibili)(?:里|上)?的?|视频|电影|音频|音乐|播放器|播放进度条?|进度条|进度|时间轴|画面|一下子|直接|再|先)[，,、]*)+");
+        static readonly Regex Prefix = new Regex(@"^(?:(?:那个|嗯|诶|好|好的|koepilot|小助手|小koe|请问|你能不能|能不能|能否|你能|你可以|能帮我|可以|麻烦你|麻烦|请你|请|帮忙|帮我|给我|帮我把|把|将|让|这个|这段|这条|现在的|正在看的|当前|这部|这首|正在播放的|(?:在|浏览器里(?:的)?|网页上(?:的)?)?(?:b站|哔哩哔哩|bilibili)(?:里|上)?的?|视频|电影|音频|音乐|播放器|播放进度条?|进度条|进度|时间轴|画面|一下子|直接|再|先)[，,、]*)+");
         static readonly Regex Seek = new Regex(@"^(?<verb>快进|快退|向前跳|往前跳|向后跳|往后跳|向后退|往回退|倒回|回退|后退|退回|前进|跳转|跳过|跳|调|拉|拖动|拖|定位|切换|切|回|播放|播|移动|移|转|从|到)(?:一下)?(?<to>至|到|去)?[,，]?(?<ordinal>第)?(?<value>.+?)(?:处|的位置|那里|开始播放|开始播|开始|继续播放|播放)?$");
 
         static int Number(string text)

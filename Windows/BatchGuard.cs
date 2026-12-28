@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static partial class Desktop
     {

@@ -9,7 +9,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using RectI = System.Drawing.Rectangle;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class Target
     {
@@ -205,7 +205,7 @@ namespace AirCue.Windows
                 SetWindowPos(hwnd, new IntPtr(-1), x, y, 0, 0, 0x15);
         }
 
-        // Synchronously shifts AirCue's floating HUD window out of the way from any thread
+        // Synchronously shifts KoePilot's floating HUD window out of the way from any thread
         // before WindowFromPoint / SendInput runs, preventing top-center search-bar self-occlusion.
         public static void DodgePointIfOverlapping(IntPtr panelHwnd, System.Drawing.Point avoid)
         {

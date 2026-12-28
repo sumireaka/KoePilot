@@ -4,7 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal enum RunOutcomeState
     {
@@ -64,13 +64,13 @@ namespace AirCue.Windows
             RegexOptions.CultureInvariant);
 
         static readonly Regex TopicExtractRegex = new Regex(
-            @"^(?:(?:[呃嗯哦噢啊那]|aircue|小助手|小cue|请问|请你?|麻烦你?|你?能不能|你?可不可以|你?可以|帮我|给我|替我|我想|我要|再去|先去|去|到|在|用|打开|上)[，,、\s]*)*" +
+            @"^(?:(?:[呃嗯哦噢啊那]|koepilot|小助手|小koe|请问|请你?|麻烦你?|你?能不能|你?可不可以|你?可以|帮我|给我|替我|我想|我要|再去|先去|去|到|在|用|打开|上)[，,、\s]*)*" +
             @"(?:(?:浏览器|网页|网上|百度|必应|bing|谷歌|google|b站|哔哩哔哩|抖音|小红书|知乎|微博|淘宝|京东|大众点评|美团|高德|地图|站内|当前页面?|搜索框)(?:里面|里边|里|上|中|内)?[，,、\s]*)*" +
             @"(?:再)?(?:搜索|搜一下|搜一搜|搜下|搜|查一下|查一查|查下|查查|查找|查询|查|找一下|找一找|找个|找|了解一下|了解下|了解|看一下|看一看|看下|看看)\s*(.+?)(?:的信息|的资料|的内容|的情况|吧|呢|呀|啊|吗|好吗|可以吗)?[。！？?!.,，\s]*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         static readonly Regex DrillDownRegex = new Regex(
-            @"^(?:(?:[呃嗯哦噢啊那]|aircue|小助手|小cue|请|帮我|给我|再|继续|接着)[，,、\s]*)*" +
+            @"^(?:(?:[呃嗯哦噢啊那]|koepilot|小助手|小koe|请|帮我|给我|再|继续|接着)[，,、\s]*)*" +
             @"(?:(?:具体|详细|仔细|深入|进一步|展开|点进去|点开)(?:地)?(?:再)?(?:查一下|查一查|查下|查查|查询|搜一下|搜下|看一下|看一看|看下|看看|了解一下|了解|介绍一下|查看|说说)?|" +
             @"(?:查|看|搜|讲|说)(?:得)?(?:具体|详细|仔细|深入)(?:一点|一些|点|些)?|(?:看下|查看|看看|打开)(?:具体)?(?:详情|详细介绍|详细内容))[吧呢呀啊吗]*[。！？?!.,，\s]*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

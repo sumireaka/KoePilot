@@ -8,11 +8,11 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Drawing = System.Drawing;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Visual acceptance fixture for guide mode ("只标不点"). It uses a completely
     // self-owned screen: a dark backdrop, a mock "export" application window and
-    // the real AirCue HUD + annotation overlay. The screenshot therefore contains
+    // the real KoePilot HUD + annotation overlay. The screenshot therefore contains
     // no desktop content. A local fake vision server returns one box annotation;
     // the dispatch hook throws if guide mode ever tries to execute that action.
     internal static class GuideFixtureTests
@@ -23,7 +23,7 @@ namespace AirCue.Windows
             int result = 1;
             app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)(async () =>
             {
-                string settingsPath = Path.Combine(Path.GetTempPath(), "AirCue-guide-" + Guid.NewGuid().ToString("N") + ".dat");
+                string settingsPath = Path.Combine(Path.GetTempPath(), "KoePilot-guide-" + Guid.NewGuid().ToString("N") + ".dat");
                 try
                 {
                     using (var fast = new DualBrainTests.MockChatServer())
@@ -32,14 +32,14 @@ namespace AirCue.Windows
                         var backdrop = new Window {
                             WindowStyle = WindowStyle.None, WindowState = WindowState.Maximized,
                             ShowInTaskbar = false, ShowActivated = true, ResizeMode = ResizeMode.NoResize,
-                            Title = "AirCue guide fixture backdrop",
+                            Title = "KoePilot guide fixture backdrop",
                             Background = new LinearGradientBrush(
                                 System.Windows.Media.Color.FromRgb(13, 17, 26),
                                 System.Windows.Media.Color.FromRgb(23, 30, 44), new Point(0, 0), new Point(1, 1))
                         };
                         var backdropGrid = new Grid();
                         backdropGrid.Children.Add(new TextBlock {
-                            Text = "AirCue · 引导模式（只标不点）验收画面",
+                            Text = "KoePilot · 引导模式（只标不点）验收画面",
                             Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(92, 108, 134)),
                             FontSize = 20, FontWeight = FontWeights.SemiBold,
                             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,

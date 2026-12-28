@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Opt-in only. The second instance of this test executable owns the entire fixture.
     // No desktop copy, SendInput, cursor movement, or network request occurs in this test.
@@ -29,7 +29,7 @@ namespace AirCue.Windows
             catch (Exception e) { Console.Error.WriteLine(e); return 1; }
         }
 
-        private static string Title(Guid id) { return "AirCue fixture " + id.ToString("N"); }
+        private static string Title(Guid id) { return "KoePilot fixture " + id.ToString("N"); }
 
         private static int Host(Guid id)
         {
@@ -38,7 +38,7 @@ namespace AirCue.Windows
                 StartPosition = FormStartPosition.CenterScreen, BackColor = Color.SteelBlue })
             using (var timer = new System.Windows.Forms.Timer { Interval = 50 })
             {
-                var edit = new TextBox { Text = "AirCue sample", Bounds = new Rectangle(20, 20, 380, 32),
+                var edit = new TextBox { Text = "KoePilot sample", Bounds = new Rectangle(20, 20, 380, 32),
                     ShortcutsEnabled = false, AllowDrop = false, ContextMenu = new ContextMenu() };
                 edit.KeyDown += delegate(object sender, KeyEventArgs e) { e.SuppressKeyPress = true; };
                 edit.KeyPress += delegate(object sender, KeyPressEventArgs e) { e.Handled = true; };
@@ -46,7 +46,7 @@ namespace AirCue.Windows
                 var button = new Button { Text = "Delete item", Visible = false,
                     Bounds = new Rectangle(20, 72, 160, 36) };
                 form.Controls.Add(button);
-                form.Controls.Add(new Label { Text = "AirCue  ·  Local test", AutoSize = true,
+                form.Controls.Add(new Label { Text = "KoePilot  ·  Local test", AutoSize = true,
                     ForeColor = Color.White, Location = new Point(20, 190) });
                 var lifetime = Stopwatch.StartNew();
                 Task<string> read = null;

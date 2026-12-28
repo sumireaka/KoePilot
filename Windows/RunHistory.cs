@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // One completed, stopped, failed or waiting-for-user run. Every string is
     // redacted and length-capped before it reaches this record; the file itself

@@ -14,7 +14,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class SkydiveTests
     {
@@ -128,7 +128,7 @@ namespace AirCue.Windows
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var server = new TcpListener(IPAddress.Loopback, 0);
-            var path = Path.Combine(Path.GetTempPath(), "AirCue-Skydive-" + Guid.NewGuid().ToString("N") + ".dat");
+            var path = Path.Combine(Path.GetTempPath(), "KoePilot-Skydive-" + Guid.NewGuid().ToString("N") + ".dat");
             server.Start();
             try
             {
@@ -154,7 +154,7 @@ namespace AirCue.Windows
                     Padding = new Thickness(40), Background = Brushes.DarkSlateBlue, Visibility = Visibility.Collapsed
                 };
                 var targetWin = new Window {
-                    Title = "AirCue Skydive 实测窗口",
+                    Title = "KoePilot Skydive 实测窗口",
                     WindowStyle = WindowStyle.None, WindowState = WindowState.Maximized, Left = 0, Top = 0,
                     Background = Brushes.White,
                     Content = new StackPanel { Children = { box, other, result } }
@@ -439,7 +439,7 @@ namespace AirCue.Windows
 
                             // Verify real Desktop.ExecuteClose closes the active foreground window!
                             var closeTestWin = new Window {
-                                Title = "AirCue Close 实测窗口",
+                                Title = "KoePilot Close 实测窗口",
                                 Width = 320, Height = 140, Left = 200, Top = 200,
                                 Background = Brushes.White
                             };
@@ -472,7 +472,7 @@ namespace AirCue.Windows
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var server = new TcpListener(IPAddress.Loopback, 0);
-            string path = Path.Combine(Path.GetTempPath(), "AirCue-Notepad-" + Guid.NewGuid().ToString("N") + ".dat");
+            string path = Path.Combine(Path.GetTempPath(), "KoePilot-Notepad-" + Guid.NewGuid().ToString("N") + ".dat");
             server.Start();
             try
             {
@@ -481,10 +481,10 @@ namespace AirCue.Windows
                 int pid = window.Current.ProcessId;
                 using (var process = System.Diagnostics.Process.GetProcessById(pid))
                     Check(process.ProcessName.Equals("notepad",StringComparison.OrdinalIgnoreCase), "Notepad must be foreground");
-                Check(window.Current.Name.Contains("AirCue 1111"), "expected scratch tab");
+                Check(window.Current.Name.Contains("KoePilot 1111"), "expected scratch tab");
                 var doc = window.FindFirst(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
-                Check(doc != null && ((ValuePattern)doc.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n') == "AirCue 1111",
+                Check(doc != null && ((ValuePattern)doc.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n') == "KoePilot 1111",
                     "expected scratch document without other content");
                 var find = window.FindFirst(TreeScope.Descendants, new AndCondition(
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
@@ -554,7 +554,7 @@ namespace AirCue.Windows
                             await serve;
                             var selection = ((TextPattern)doc.GetCurrentPattern(TextPattern.Pattern)).GetSelection();
                             Check(selection.Length == 1 && selection[0].GetText(16) == "1111", "Notepad selected match");
-                            Check(((ValuePattern)doc.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n') == "AirCue 1111",
+                            Check(((ValuePattern)doc.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.TrimEnd('\r','\n') == "KoePilot 1111",
                                 "unchanged document");
                             Console.WriteLine("Real Notepad passed: selected 1111, scratch document unchanged.");
                             code = 0;

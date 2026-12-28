@@ -5,7 +5,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A picture as the vision model sees it: the whole frame or an enlarged
     // region of it. X0..Y1 are that region in the full frame's 0..1000 screen

@@ -15,7 +15,7 @@ using System.Threading.Tasks;
 using System.Windows.Automation;
 using System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class UiaControl
     {
@@ -119,7 +119,7 @@ namespace AirCue.Windows
 
         public static IntPtr TopExternalWindow(IntPtr preferred)
         {
-            // Always prefer the real topmost visible non-AirCue window in current Z-order first,
+            // Always prefer the real topmost visible non-KoePilot window in current Z-order first,
             // so newly opened browsers/apps are never overshadowed by a stale window handle.
             var first = Target.Available().FirstOrDefault();
             if (first != null && first.Handle != IntPtr.Zero && !IsOwnWindow(first.Handle))
@@ -208,7 +208,7 @@ namespace AirCue.Windows
             return Inspect(target, maxEdge, null, token);
         }
 
-        // Full-monitor capture for Skydive autonomous mode. AirCue's own windows are excluded
+        // Full-monitor capture for Skydive autonomous mode. KoePilot's own windows are excluded
         // via WDA_EXCLUDEFROMCAPTURE so they never pollute the screenshot.
         static Screen CaptureDisplay(IntPtr window,string title)
         {
@@ -935,7 +935,7 @@ namespace AirCue.Windows
             var result = new DesktopFrame { Window = target };
             result.ThreadId = GetWindowThreadProcessId(target, out result.ProcessId);
             if (result.ThreadId == 0 || result.ProcessId == 0 || result.ProcessId == OwnPid)
-                throw new InvalidOperationException("请切换到 AirCue 以外的应用。");
+                throw new InvalidOperationException("请切换到 KoePilot 以外的应用。");
 
             var className = new StringBuilder(256);
             var title = new StringBuilder(1024);
@@ -1799,7 +1799,7 @@ namespace AirCue.Windows
                 }
             }
 
-            // Keyboard actions (key / type): ensure focus is NOT trapped on AirCue's own window!
+            // Keyboard actions (key / type): ensure focus is NOT trapped on KoePilot's own window!
             if (RestoreExternalFocus(frame.Window != IntPtr.Zero ? frame.Window : preferredExternal))
             {
                 if (token.WaitHandle.WaitOne(120)) token.ThrowIfCancellationRequested();

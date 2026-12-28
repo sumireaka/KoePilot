@@ -6,7 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Regression suite for GPT's unfinished ApiAccess / open-ended Deliverable work +
     // SayHand v0.2.0 autonomous reasoning, PressedCrop missed-click zoom, concurrent

@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Port of SayHand's pointer_lease state machine (MIT, Lenfaa/sayhand).
     // The system pointer belongs to the user. The executor borrows it for a
@@ -112,7 +112,7 @@ namespace AirCue.Windows
             }
         }
 
-        // The user's pointer moved onto one of AirCue's own controls while a
+        // The user's pointer moved onto one of KoePilot's own controls while a
         // move action was parked over the target. Drop the loan without warping:
         // their pointer is already heading to the HUD and the click must land.
         internal bool ReleaseParked()
@@ -139,7 +139,7 @@ namespace AirCue.Windows
                 {
                     loanDx += dx;
                     loanDy += dy;
-                    // The old AirCue glide cancelled once the real cursor
+                    // The old KoePilot glide cancelled once the real cursor
                     // deviated by more than 36 px. Hidden or not, a deliberate
                     // user movement of that size is a takeover request.
                     if (Math.Abs(loanDx) > 36 || Math.Abs(loanDy) > 36) takeoverCount++;

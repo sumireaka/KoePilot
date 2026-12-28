@@ -4,7 +4,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Synthetic images in memory only: these tests never capture the desktop and
     // never write files. Run through LookCloserTests.Run().

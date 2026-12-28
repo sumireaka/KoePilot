@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Per automatic run. Model replies can veto an extension, but cannot set
     // its size, grant credit or refund a turn. An explicit resume starts a new run.

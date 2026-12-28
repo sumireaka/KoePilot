@@ -8,7 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Comprehensive regression suite covering all ported macOS AirCue v0.6.1–v0.6.5 features
     // (Waves 2, 3, 4, 5, 6A, 6B, 6C). Pure offline deterministic tests, zero external network.
@@ -120,7 +120,7 @@ namespace AirCue.Windows
             Check(w % 2 == 0 && h % 2 == 0 && w <= 480, "limit < 640 even alignment");
 
             // 2. Universal CoordinateSpace: prefs persistence, KV signature, controls summary & pixel decoding
-            string tmp = Path.Combine(Path.GetTempPath(), "aircue-coord-" + Guid.NewGuid().ToString("N") + ".dat");
+            string tmp = Path.Combine(Path.GetTempPath(), "koepilot-coord-" + Guid.NewGuid().ToString("N") + ".dat");
             try
             {
                 var p = new Preferences {

@@ -6,7 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal interface ILiveSession : IDisposable
     {

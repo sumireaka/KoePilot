@@ -9,7 +9,7 @@ using System.Windows.Automation.Text;
 using System.Windows.Controls;
 using System.Windows.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class LongHorizonTests
     {
@@ -126,7 +126,7 @@ namespace AirCue.Windows
         internal static int RunLoop(bool notepad = false, ActionSpeed speed = ActionSpeed.Balanced)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var path = Path.Combine(Path.GetTempPath(), "AirCue-Horizon-" + Guid.NewGuid().ToString("N") + ".dat");
+            var path = Path.Combine(Path.GetTempPath(), "KoePilot-Horizon-" + Guid.NewGuid().ToString("N") + ".dat");
             using (var server = new DualBrainTests.MockChatServer())
             try
             {
@@ -156,7 +156,7 @@ namespace AirCue.Windows
         // clearly named, pre-opened scratch file is still in the foreground.
         static async Task Notepad(PanelController controller, DualBrainTests.MockChatServer server, IntPtr handle, ActionSpeed speed)
         {
-            const string title = "AirCue-Horizon-Test";
+            const string title = "KoePilot-Horizon-Test";
             var window = AutomationElement.FromHandle(handle);
             int pid = window.Current.ProcessId;
             using (var process = System.Diagnostics.Process.GetProcessById(pid))

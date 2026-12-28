@@ -10,7 +10,7 @@ using System.Windows.Automation;
 using Windows.Foundation;
 using Windows.Media.Control;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class PlaybackResult
     {

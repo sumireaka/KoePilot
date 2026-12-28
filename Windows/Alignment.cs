@@ -10,7 +10,7 @@ using Windows.Media.Ocr;
 using Point = System.Windows.Point;
 using Rect = System.Windows.Rect;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Match text in the same JPEG the model saw, never a later or larger capture.
     internal static class Alignment

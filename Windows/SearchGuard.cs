@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Automation;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // At this point input may already have been sent. Do not repeat it or
     // let another executor try a different target on the user's behalf.

@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class MemoryRecord
     {
@@ -38,7 +38,7 @@ namespace AirCue.Windows
 
         public static readonly string StorePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AirCue", "memories.dat");
+            "KoePilot", "memories.dat");
 
         readonly string filePath;
         readonly List<MemoryRecord> items = new List<MemoryRecord>();

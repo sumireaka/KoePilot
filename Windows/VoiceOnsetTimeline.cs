@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Zero-RTT local acoustic voice-onset tracker (ported from macOS v0.6.3 LocalPCMOnsetTracker).
     // Uses 2-frame impulse debounce (preserving 1st candidate frame's exact monotonic timestamp)
@@ -256,7 +256,7 @@ namespace AirCue.Windows
         {
             string p = (processName ?? "").Trim().ToLowerInvariant();
             if (p.Length == 0) return true;
-            if (p == "aircue" || p == "com.aircue.mac") return true;
+            if (p == "koepilot" || p == "aircue" || p == "com.aircue.mac") return true;
             return p.Contains("1password") || p.Contains("bitwarden") || p.Contains("keepass") ||
                 p.Contains("lastpass") || p.Contains("dashlane") || p.Contains("enpass") ||
                 p.Contains("keychain") || p.Contains("credentialuibroker") || p.Contains("logonui");

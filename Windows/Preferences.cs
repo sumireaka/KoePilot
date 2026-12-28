@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Universal model-agnostic coordinate space (ported from macOS v0.6.1/v0.6.2).
     // Default is Norm1000; never auto-reset by URL/model name edits.
@@ -157,7 +157,7 @@ namespace AirCue.Windows
 
         internal static readonly string StorePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AirCue", "windows.dat");
+            "KoePilot", "windows.dat");
 
         public List<string> AllProfileNames()
         {

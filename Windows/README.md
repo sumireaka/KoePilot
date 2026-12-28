@@ -1,8 +1,8 @@
-# AirCue for Windows 0.6.5-rc.2
+# KoePilot for Windows 0.6.5-rc.2
 
 这是 Windows x64 便携发布候选版，基于 [AirCue](https://github.com/YuyanYYt/AirCue)（Apache-2.0），采用 .NET Framework 4.8、WPF、Win32、Windows UI Automation、WebView2 和共享 Rust 安全内核（同步至 `v0.6.5`），Windows 10/11 免装额外运行时即可运行。
 
-解压到独立目录，运行 `AirCue.exe`。请先核对设置中的视觉模型与实时通话方案。无需管理员权限。运行 `AirCue.exe --status` 可以查询版本号。关闭程序后可以换回旧版。便携版和安装版共用当前 Windows 用户的设置。
+解压到独立目录，运行 `KoePilot.exe`。请先核对设置中的视觉模型与实时通话方案。无需管理员权限。运行 `KoePilot.exe --status` 可以查询版本号。关闭程序后可以换回旧版。便携版和安装版共用当前 Windows 用户的设置。
 
 ## 自主决策推理与视觉精定位（0.6.5-rc.2 新增）
 
@@ -36,7 +36,7 @@
 | 均衡 | 日常默认。翻页和滚动时，确认画面已经稳定即可继续。 |
 | 快速 | 在稳定的文档和列表中加快采样、指针移动和文字输入，缩短重复导航的等待。 |
 
-自动执行期间，AirCue 在本机持续采集已经核对过的目标屏幕。等待模型时低频采样，动作后提高频率。只保留最新候选帧，空闲、只读引导或无法从截屏排除悬浮条时不启用这条后台采集路径。采样过程不单独写盘或向模型发送请求。确认稳定的导航帧可以作为下一步正常视觉请求的截图，仍会按原有配置发给所选模型。
+自动执行期间，KoePilot 在本机持续采集已经核对过的目标屏幕。等待模型时低频采样，动作后提高频率。只保留最新候选帧，空闲、只读引导或无法从截屏排除悬浮条时不启用这条后台采集路径。采样过程不单独写盘或向模型发送请求。确认稳定的导航帧可以作为下一步正常视觉请求的截图，仍会按原有配置发给所选模型。
 
 只允许滚动和 Page Up、Page Down、Home、End 使用导航加速。画面恢复原样、持续滚动或切换窗口时不能据此认定成功。复用只限动作后采集、未超过 120 毫秒且窗口、进程、标题和显示范围仍一致的画面。中途改口和暂停会使旧画面失效。不符合条件时按原流程抓取新图。回车提交、搜索框回读、批次焦点核对、危险操作判断和 Esc 急停仍然有效。
 
@@ -57,11 +57,11 @@
 - **纠错不再被当成搜索词**：“没叫你搜这个”“我没让你搜”“你点错了”“不是这个”等纠错/否定话术会在本机识别为否定或纠正，不会进入上一条搜索的“补充关键词”路由，也不会被输入到搜索框；正常的短补充（如“第二个”“死亡笔记”）仍然有效。
 - **“找一找 / 推荐”按目标型任务处理**：像“找一找26年的热血番”“推荐几部2026年的动画”这类说法会进入主控规划，由模型先确定入口、把口语整理成有效关键词、查看并核实具体候选后再汇报，而不是把原话直接填进当前搜索框。模型返回不合规的单步 JSON 时，会带着更明确的字段/长度要求重试一次，并在诊断日志中记录结构原因（不记录正文）。
 - **锁屏/休眠/会话断开守卫**：系统锁屏、注销、远程或控制台断开、进入睡眠时，自动停止正在执行的桌面任务、挂断实时通话并关闭外放转写；显示器参数变化后重新定位悬浮条。诊断日志记录 `system.guard`、`system.suspend`。
-- **最近任务工作台**：设置页「记忆与诊断」分页会列出最近 30 条任务（状态、目标、步数、笔记数量、结果摘要），用当前 Windows 账户 DPAPI 加密保存在 `%LOCALAPPDATA%\AirCue\windows.dat.history`，可一键清空；任务文本经脱敏并限制长度。双击某条历史会把目标填回指令条，确认后即可重新执行。
+- **最近任务工作台**：设置页「记忆与诊断」分页会列出最近 30 条任务（状态、目标、步数、笔记数量、结果摘要），用当前 Windows 账户 DPAPI 加密保存在 `%LOCALAPPDATA%\KoePilot\windows.dat.history`，可一键清空；任务文本经脱敏并限制长度。双击某条历史会把目标填回指令条，确认后即可重新执行。
 - **实时看屏**。启用看屏且通道可用时，WGC + Direct3D 11 按显示器原始尺寸采集，再缩放到长边最多 960 像素。发送队列仅保留最新预览，起声回看另存有限的内存关键帧。WGC 不可用时回退到 GDI。发送前核对窗口、标题、显示器和密码框。遇到受保护窗口或取帧失败，百炼 WebRTC 暂停画面并置黑，独立 ASR 清除待发图片。恢复时重新提交安全帧。挂断即停止抓取。
 - **看屏传输方式**。百炼 MaaS WebRTC 协商成功后，由 WebView2 把本机预览编码为视频轨。视频轨被拒或失效时保留语音和文字摘要。百炼 WebSocket 沿用 JPEG 事件，OpenAI 模式按需发送 `input_image`。设置声纹保护后仍须走支持独立 ASR 的百炼 WebSocket。
 - **点击涟漪反馈**：点击、双击、右键操作时，标注层在目标位置显示扩散渐隐的双圈涟漪；纯视觉、可穿透，不改变输入方式。
-- **安装与开机自启脚本**：便携包内附 `install.ps1` / `uninstall.ps1`。`.\install.ps1` 复制到 `%LOCALAPPDATA%\Programs\AirCue` 并创建开始菜单快捷方式；`.\install.ps1 -StartWithWindows` 额外创建开机启动快捷方式。卸载默认保留个人配置、记忆与日志，`-PurgeData` 才会删除。
+- **安装与开机自启脚本**：便携包内附 `install.ps1` / `uninstall.ps1`。`.\install.ps1` 复制到 `%LOCALAPPDATA%\Programs\KoePilot` 并创建开始菜单快捷方式；`.\install.ps1 -StartWithWindows` 额外创建开机启动快捷方式。卸载默认保留个人配置、记忆与日志，`-PurgeData` 才会删除。
 - **多阶段核验修正**：后台补装的多阶段计划从下一步起强制进入主控分阶段核验，不再允许一个不带逐项证据的 `complete` 跳过剩余交付物；`DualBrainTests.TestLatePlanCompletion` 已修复通过。
 - **对齐 macOS v0.6.0 的双通道路由**：配置了与快脑不同的独立高清视觉模型时，实时通话通道自动降为语义路由：`locate_click` / `perform_action` 不直接执行，而是转交后台视觉执行器并回执 accepted，点击和输入仍走本机安全核验。
 - **429 有界重试**：视觉接口返回 HTTP 429 时尊重 `Retry-After`（无则 1.2s/2.2s），总预算 4 秒、最多 2 次重试；取消令牌可立即中断等待。
@@ -71,7 +71,7 @@
 - **SharedVisionKVSession**：快脑和慢脑的请求现在使用 append-only 多轮会话：系统提示词锁定为 Message 0，历史轮次以纯文本增量追加、仅末尾探针携带当前截图，超过 24 条消息时按块滞回压缩并保留摘要；模型/端点/模式变化自动清空前缀。用于提升服务端 KV 前缀缓存命中、降低多步延迟和重复上下文。
 - **GoalReport 逐项验收**：`done` 支持 `outcomes`（逐项要求）与 `proofs`（一一对应的当前画面可见证据）。首次提交会 pin 固定清单，后续必须保持项目不变、每项都有独立且非重复的证据、`remaining` 为空；否则返回 Reconsider 并指出缺项，成功后 proofs 自动作为 evidence 写入回执与历史。
 - **多显示器 WGC 持续追踪**：实时看屏期间前台窗口切到另一台显示器时，`EnsureWgcForBounds` 会停止旧 WGC 会话并为新显示器重建抓取项与帧池；切换瞬间回退到 GDI 原始抓取，下一帧起恢复 WGC。
-- **指针租借 + 用户输入接管（SayHand 移植）**：系统指针平时归用户。自动点击、滚动、拖拽只在一小段手势窗口里借用系统指针，结束后通过 `SetCursorPos` 归还到用户原来的位置，期间用户移动的增量累加进归还位置；悬停用的 `move` 会停留目标以维持菜单，用户下一次移动或点击即归还。低级鼠标/键盘钩子把真实（非注入）点击、滚轮、按键视为接管，并在借用期间吞掉可能误点目标的点击/滚轮；AirCue 自己的 HUD/设置点击、输入框打字和 `Alt+空格` / `Ctrl+Alt+空格` 快捷键不会被当成接管。任务循环会打开全局接管守卫，执行中的指针动作也会被 `GuardAuto` 前后的检查覆盖。注意：仍是借用系统指针，不是完全不移动系统指针的纯软件光标。
+- **指针租借 + 用户输入接管（SayHand 移植）**：系统指针平时归用户。自动点击、滚动、拖拽只在一小段手势窗口里借用系统指针，结束后通过 `SetCursorPos` 归还到用户原来的位置，期间用户移动的增量累加进归还位置；悬停用的 `move` 会停留目标以维持菜单，用户下一次移动或点击即归还。低级鼠标/键盘钩子把真实（非注入）点击、滚轮、按键视为接管，并在借用期间吞掉可能误点目标的点击/滚轮；KoePilot 自己的 HUD/设置点击、输入框打字和 `Alt+空格` / `Ctrl+Alt+空格` 快捷键不会被当成接管。任务循环会打开全局接管守卫，执行中的指针动作也会被 `GuardAuto` 前后的检查覆盖。注意：仍是借用系统指针，不是完全不移动系统指针的纯软件光标。
 - **缩放与回看（look_closer / look_back）**：运行中模型可以请求 `look_closer`（`x,y,x2,y2` 放大区域，或留空重新抓 2400px 整屏高清图）查看小字/图标，系统抓一张新图、裁剪放大并把模型在放大图上的坐标换算回原屏幕后，再交给原有安全守卫执行；`look_back` 会把最近 3 张历史截图和当前截图按时间顺序一起发给模型核对数字/画面变化，返回的动作仍按当前屏幕执行。两者都是只读的视觉辅助步骤，不改变屏幕、不绕过权限检查；历史/放大视图单独请求，不进入正常多轮 KV 前缀。
 - **费用账本与预算**：设置页「记忆与诊断」新增费用账本。每次视觉快脑/高清定位/慢脑 Chat Completions 成功后记录输入/输出/缓存命中 tokens、端点 authority、模型和估算费用；可在设置中填写输入/输出单价（元/百万 tokens）与每日/总预算（0=不限），达到预算或账本读写失败时阻止新的 Chat Completions 请求，并在「记忆与诊断」显示今日/累计统计与清空按钮。流式请求会带 `stream_options.include_usage` 并读取末尾 usage chunk。仅统计 Chat Completions 文本/视觉调用，实时音频、实时看屏和语音转写不在账本内；缓存命中暂不单独折扣。
 - **自定义补充指令**：设置页「视觉快脑」分页新增可选的自定义补充指令（最多 1500 字），会追加在固定安全规则之后，用于表达固定偏好（例如回答简短、操作后多核对一眼）；视觉快脑/慢脑/高清定位和实时模型都会收到。它只在不违反安全规则时生效，不能扩大权限或跳过确认；提示词仍是代码内置 + 补充，不支持整份提示词替换。
@@ -82,17 +82,17 @@
 2. 显示「只听我的声音 · 已开启」后自动保存。按 `Alt + 空格` 接通语音。需要更换说话人时重新录入，点「删除声纹」可关闭验证。未录入时所有麦克风人声都有可能触发操作。
 3. 可用「不要付费的，只看免费的」「不用客户端，用网页搜」补充任务条件。「不要停，继续找」表示继续，闲聊中的否定词不再直接取消任务。明确要求别做某个动作而目标不清楚时会暂停。说「请立即停止当前任务」取消。**紧急情况按 Esc 或点 ■**，无需等待语音识别。
 
-录入时只在本机计算特征，原始样本不写入文件。声纹特征用 Windows 当前账户的 DPAPI 加密保存在 `%LOCALAPPDATA%\AirCue\windows.dat.speaker`，所有模型方案共用。实时通话继续将过滤后的麦克风音频发送至百炼独立识别，可能包含旁人声音。声纹核验只在本机处理，使用[千问句子时间戳](https://help.aliyun.com/en/model-studio/qwen-asr-message-server-events)匹配对应音频。起声可以临时暂停输入。通过声纹核验的最终字幕才能取消任务、修改目标或发送给对话模型。中间字幕不触发动作。诊断事件 `speaker.verify` 只记录判断结果。听电脑声音仍要明确请求。
+录入时只在本机计算特征，原始样本不写入文件。声纹特征用 Windows 当前账户的 DPAPI 加密保存在 `%LOCALAPPDATA%\KoePilot\windows.dat.speaker`，所有模型方案共用。实时通话继续将过滤后的麦克风音频发送至百炼独立识别，可能包含旁人声音。声纹核验只在本机处理，使用[千问句子时间戳](https://help.aliyun.com/en/model-studio/qwen-asr-message-server-events)匹配对应音频。起声可以临时暂停输入。通过声纹核验的最终字幕才能取消任务、修改目标或发送给对话模型。中间字幕不触发动作。诊断事件 `speaker.verify` 只记录判断结果。听电脑声音仍要明确请求。
 
 声纹保护需要百炼中国内地公共地址和千问独立识别，其他配置会阻止接通。短句、噪声、远距离、重叠说话以及超过 30 秒的单句可能被拒绝。相似声音与录音回放可能误通过，请勿将声纹用于付款等身份授权。建议说完整短句。程序启动时可用 `--enroll` 打开录入页，用 `--status` 检查 `voiceprintEnrolled`。
 
-本地模型为 [3D-Speaker 中文 CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common)，通过 [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-identification/) 的 CPU 运行库提取声纹。构建时自动下载并核对 SHA-256。发布时请保留模型、两个运行库和 `Speaker-NOTICES.txt`。可选测试命令为 `AirCue.Tests.exe --speaker-test 录音目录`，使用[上游公开测试集](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)中的 14 份 WAV 文件。本地个人声纹不会参与测试。
+本地模型为 [3D-Speaker 中文 CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common)，通过 [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-identification/) 的 CPU 运行库提取声纹。构建时自动下载并核对 SHA-256。发布时请保留模型、两个运行库和 `Speaker-NOTICES.txt`。可选测试命令为 `KoePilot.Tests.exe --speaker-test 录音目录`，使用[上游公开测试集](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)中的 14 份 WAV 文件。本地个人声纹不会参与测试。
 
 ## v0.5.0 任务规划与执行
 
 在「模型设置 → 快慢双脑」启用慢脑，配置可读取图片的规划模型。在悬浮条按 `Alt + 空格` 接通语音，或按 `Ctrl + Alt + 空格` 输入目标。可用下面这组指令试跑。
 
-| 你说的话 | AirCue 的处理方式 |
+| 你说的话 | KoePilot 的处理方式 |
 | --- | --- |
 | 帮我找两门适合零基础的 Python 课，对比后整理到记事本 | 先制定阶段目标和验收条件，逐步查找、比较、写入并检查可见结果 |
 | 不对，改成只看免费的 | 保留原目标和已有笔记，丢弃仍在等待模型回复的旧动作，按新条件重新规划 |
@@ -112,7 +112,7 @@
 - 在「模型设置 → 实时通话」选择「说完后等待」的时间，默认 0.9 秒，另有 0.6、1.2、1.5 秒。说话节奏偏慢时可选 1.2 秒。时间指静音断句阈值，收到最终字幕还需要网络和识别处理时间。详见[流式识别参数](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-client-events)。
 - 沿用百炼实时密钥，独立识别按音频时长单独计费。通话中未静音时会持续发送经过滤的麦克风音频，包含静音帧。静音、挂断或退出会关闭识别通道。若账号不支持新模型，可在同一页取消勾选「千问 3.1 独立语音识别」并重新接通。其他服务地址沿用各自的识别方式。
 - 识别通道只接收经过回声消除和外放过滤的 16 kHz 麦克风数据。未启用声纹时中间字幕可用于预览与急停，启用后等待定稿和本机验证。对话模型收到需要回复或理解的最终文字。开启自动看屏时，可附带近期画面和一段用于提交画面的合成静音。主动听外放仍是单独的一次性转写。
-- 运行 `AirCue.exe --status` 可查看当前配置的 `liveAsrModel`、`independentAsr` 和 `liveSilenceMs`。
+- 运行 `KoePilot.exe --status` 可查看当前配置的 `liveAsrModel`、`independentAsr` 和 `liveSilenceMs`。
 
 ## v0.4.3 麦克风优先
 
@@ -133,7 +133,7 @@
 
 ## 快速开始
 
-1. 使用 Windows 10 或 11 x64、.NET Framework 4.8 或更高版本（Windows 11 默认自带 Microsoft Edge WebView2 运行时）。解压后保持 `AirCue.exe`、`cptdive_core.dll`、`Microsoft.Web.WebView2.Core.dll`、`WebView2Loader.dll`、`camp-zh.onnx`、`sherpa-onnx-c-api.dll`、`onnxruntime.dll` 在同一文件夹内，双击 `AirCue.exe`，无需管理员权限。
+1. 使用 Windows 10 或 11 x64、.NET Framework 4.8 或更高版本（Windows 11 默认自带 Microsoft Edge WebView2 运行时）。解压后保持 `KoePilot.exe`、`cptdive_core.dll`、`Microsoft.Web.WebView2.Core.dll`、`WebView2Loader.dll`、`camp-zh.onnx`、`sherpa-onnx-c-api.dll`、`onnxruntime.dll` 在同一文件夹内，双击 `KoePilot.exe`，无需管理员权限。
 2. 启动后屏幕顶部中央会出现Skydive 风格的**深曜石色悬浮小胶囊**（`356×42px`，不遮挡屏幕、不抢焦点、截屏自动隐身、支持自由拖动并自动避让点击点）：
    - 点左侧 **麦克风圆钮** 或按 **`Alt + 空格`**：直接开启/静音全双工实时双向语音（开启「实时通话时自动看屏」后向实时模型同步低分辨率桌面帧，自动跳过密码与终端窗口，边看屏幕边对话和操控）。
    - 点胶囊中间文字或按 **`Ctrl + Alt + 空格`**：在胶囊正下方弹出极简单行文字指令/纠偏条，回车即执行并自动收起。
@@ -155,7 +155,7 @@
 | 第二个、右边那个 | 同一前台窗口和标题下 50 秒内可沿用上一条任务的指代 |
 | 这页写的什么 | 只读看屏问答，不执行点击 |
 
-AirCue 先匹配当前进程和视频标题，再调用 [Windows 系统媒体控制](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.trychangeplaybackpositionasync) 并核对返回进度。不支持时尝试能核实时长的网页进度条。只在指定绝对时间且前两种方式不可用时，才会核对 B 站地址栏和当前视频编号，保留分 P 并尝试带 `t=秒数` 的链接。这会重载页面，普通网页对时间参数的处理可能不同。若提示无法核对，可退出全屏并点回视频。编辑文字或地址栏回读不符时不提交跳转。
+KoePilot 先匹配当前进程和视频标题，再调用 [Windows 系统媒体控制](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.trychangeplaybackpositionasync) 并核对返回进度。不支持时尝试能核实时长的网页进度条。只在指定绝对时间且前两种方式不可用时，才会核对 B 站地址栏和当前视频编号，保留分 P 并尝试带 `t=秒数` 的链接。这会重载页面，普通网页对时间参数的处理可能不同。若提示无法核对，可退出全屏并点回视频。编辑文字或地址栏回读不符时不提交跳转。
 
 - 「已跳到」表示回读的播放位置与目标相差不超过两秒。「已请求」表示已发送、未核实，需查看视频时间。无法确认时不会在别的播放器重试。
 - 字幕分成「快进到」和「第十分钟」时，仅在前台窗口、进程和标题一致、间隔在 4.5 秒内且补充的是完整时间时合并。缺时间或目标不明确时，点提示修改识别文字，按回车执行。
@@ -167,7 +167,7 @@ AirCue 先匹配当前进程和视频标题，再调用 [Windows 系统媒体控
 可通过 `--status` 查看当前生效方案、配置标记、WebView2 加载器状态、本地语音语言和长期记忆条目数（绝不输出任何 API Key）：
 
 ```powershell
-.\AirCue.exe --status
+.\KoePilot.exe --status
 ```
 
 ## 模型设置
@@ -193,10 +193,10 @@ AirCue 先匹配当前进程和视频标题，再调用 [Windows 系统媒体控
 - **应用自动发现（`AppCatalog`）**：自动扫描开始菜单、桌面快捷方式、注册表 App Paths 与 Microsoft Store / UWP 应用（自动排除终端、凭据与系统管理工具），未安装本地客户端时为常见站点提供安全 HTTPS 网页兜底。
 - **三层会话工作记忆 + 按需长期偏好记忆**：
   - 工作记忆仅驻留内存（10 分钟空闲自动过期），通过「主线锚点 + 滚动压缩摘要 + 最近 4 轮」在跨应用多轮对话中保持上下文连贯。
-  - 长期偏好记忆仅从用户自己的明确原话提取（绝不读取屏幕、标题、网址、路径、凭据或绕过确认语句），以 Windows DPAPI 加密保存于 `%LOCALAPPDATA%\AirCue\memories.dat`，并在任务相关时按需召回（无关任务注入 0 字节）。
+  - 长期偏好记忆仅从用户自己的明确原话提取（绝不读取屏幕、标题、网址、路径、凭据或绕过确认语句），以 Windows DPAPI 加密保存于 `%LOCALAPPDATA%\KoePilot\memories.dat`，并在任务相关时按需召回（无关任务注入 0 字节）。
 - **实时看屏** 在设置的「实时通话」页控制。开启后，百炼在通话期间会在说话和画面变化时接收压缩桌面画面。OpenAI 实时通话使用单张图片，仅在说话、对讲或返回操作结果时尝试发送。关闭后实时通道不共享这些画面。看屏问答和自动操作会单独向配置的视觉模型发送任务截图，双脑启用时慢脑也可能收到截图。请先收起含私人信息的窗口。
-- **配置加密与脱敏诊断日志**：多方案配置用 Windows DPAPI 加密保存在 `%LOCALAPPDATA%\AirCue\windows.dat`。脱敏 JSONL 运行时间线位于 `%LOCALAPPDATA%\AirCue\Logs\`（自动隐藏密钥，绝不写入截图或录音，自动轮转限容）。
-- **指针借用与输入钩子边界**：指针租借/低级键鼠钩子只在自动任务执行时开启接管守卫；指针动作期间会暂时隐藏用户的真实鼠标移动并在归还时补回。真实物理键鼠的“静默接管”由单元测试和 `--pointer-probe` 覆盖状态机、钩子安装、程序化移动不被误判、指针归还；由于自动化注入事件按设计会被钩子忽略，真实硬件抢占仍建议在实机上手动验一次。若钩子安装失败，AirCue 会记录 `input.hook unavailable` 并退回原有轮询守卫，不会阻断任务，但不会有指针隐藏/点击吞掉保护。
+- **配置加密与脱敏诊断日志**：多方案配置用 Windows DPAPI 加密保存在 `%LOCALAPPDATA%\KoePilot\windows.dat`。脱敏 JSONL 运行时间线位于 `%LOCALAPPDATA%\KoePilot\Logs\`（自动隐藏密钥，绝不写入截图或录音，自动轮转限容）。
+- **指针借用与输入钩子边界**：指针租借/低级键鼠钩子只在自动任务执行时开启接管守卫；指针动作期间会暂时隐藏用户的真实鼠标移动并在归还时补回。真实物理键鼠的“静默接管”由单元测试和 `--pointer-probe` 覆盖状态机、钩子安装、程序化移动不被误判、指针归还；由于自动化注入事件按设计会被钩子忽略，真实硬件抢占仍建议在实机上手动验一次。若钩子安装失败，KoePilot 会记录 `input.hook unavailable` 并退回原有轮询守卫，不会阻断任务，但不会有指针隐藏/点击吞掉保护。
 - **look_back 的兼容性**：`look_back` 发送多张图片（最近 3 张历史 + 当前）的 Chat Completions 请求，需要服务商的多模态接口支持单条 user 消息内多个 `image_url`；不支持时会返回模型错误并重试/停止，不会退化成伪造的历史。`look_closer` 重新抓取的 2400px 截图会增加一次调用的 token 费用，仍走同一费用账本。
 
 ## 从源码构建与测试
@@ -213,21 +213,21 @@ powershell -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Package
 如果系统上安装了 Node.js，构建时还会自动运行 `MicGateTests.js`，覆盖 16、44.1、48 kHz 合成信号、突然外放、句首保留、静音和信号恢复。离线全套测试覆盖视觉协议与 `/models` 拉取、语音参数、桌面动作/坐标/多修饰键/敏感拦截、因果防误关（`DestructiveGuard`）、地址栏自动补全剥离（`SearchHelper`）、三层工作记忆与按需长期记忆、Live 原生工具与幂等回执/缓冲队列、快慢双脑 + 高清定位升级、多方案 DPAPI 加密、脱敏日志轮转、`--status` 与四页设置界面，以及指针租借状态机、look_closer 裁剪/坐标映射、look_back 多图请求、流式 usage 解析与费用预算，均无需密钥。可在已解锁的交互式 Windows 终端中追加以下集成测试：
 
 ```powershell
-.\Windows\bin\AirCue.Tests.exe --media-probe
-.\Windows\bin\AirCue.Tests.exe --player-test
-.\Windows\bin\AirCue.Tests.exe --browser-test
-.\Windows\bin\AirCue.Tests.exe --fixture-test
-.\Windows\bin\AirCue.Tests.exe --panel-test
-.\Windows\bin\AirCue.Tests.exe --horizon-test
-.\Windows\bin\AirCue.Tests.exe --rtc-test
-.\Windows\bin\AirCue.Tests.exe --skydive-test
-.\Windows\bin\AirCue.Tests.exe --pointer-probe
-.\Windows\bin\AirCue.Tests.exe --wgc-probe
+.\Windows\bin\KoePilot.Tests.exe --media-probe
+.\Windows\bin\KoePilot.Tests.exe --player-test
+.\Windows\bin\KoePilot.Tests.exe --browser-test
+.\Windows\bin\KoePilot.Tests.exe --fixture-test
+.\Windows\bin\KoePilot.Tests.exe --panel-test
+.\Windows\bin\KoePilot.Tests.exe --horizon-test
+.\Windows\bin\KoePilot.Tests.exe --rtc-test
+.\Windows\bin\KoePilot.Tests.exe --skydive-test
+.\Windows\bin\KoePilot.Tests.exe --pointer-probe
+.\Windows\bin\KoePilot.Tests.exe --wgc-probe
 ```
 
 `--steer-test` 检查语音临时暂停、改口和迟到回包。`--notepad-steer-test 录音目录` 使用公开声纹评测 WAV、临时声纹档案与本地测试字幕，在下述记事本文档中发送两次 Page Down 和一次 Page Up。无需真实账户，不录麦克风。
 
-`--horizon-test` 用本机环回模型与合成画面驱动 WPF 任务循环，验证第 26 步续跑、扩展至 34 步、停滞、清单审计、目标变更和费用上限。离线单元测试另覆盖 50 步硬上限。可选的 `--notepad-horizon-test` 会发送 27 次真实 Page Down，只应在空闲桌面运行。请先让记事本前台打开首行以 `AirCue-Horizon-Test` 开头的同名长文本，确保编辑区已聚焦、光标在开头且各页内容明显不同。
+`--horizon-test` 用本机环回模型与合成画面驱动 WPF 任务循环，验证第 26 步续跑、扩展至 34 步、停滞、清单审计、目标变更和费用上限。离线单元测试另覆盖 50 步硬上限。可选的 `--notepad-horizon-test` 会发送 27 次真实 Page Down，只应在空闲桌面运行。请先让记事本前台打开首行以 `KoePilot-Horizon-Test` 开头的同名长文本，确保编辑区已聚焦、光标在开头且各页内容明显不同。
 
 `--notepad-horizon-test` 和 `--skydive-test` 后可加 `Deliberate`、`Balanced` 或 `Fast`，省略时为均衡档。记事本每轮开始前须把插入点放在同一份专用文档的首字符，保持窗口大小、字号和缩放一致。测试模型在本机固定返回翻页指令，按键、画面与记事本光标移动都在真实桌面核验。测试使用临时配置，不修改用户的操作速度偏好。
 
@@ -235,7 +235,7 @@ powershell -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Package
 
 `--skydive-test` 会在本地测试窗口输入中文并提交模拟搜索。普通 `type` 输入后若全屏采样未检测到变化，程序会通过 Windows UI Automation 核对同一可编辑控件的值。仅在值从不匹配变为完全匹配时记录 `screen.reaction=typed`，不保存回读文本。此证据不适用于搜索和回车提交，任务仍须通过原有完成核验。
 
-`--skydive-test` 还验证流式点击、中文输入、最终回车、单次计费，以及同窗切换输入框和文字被改写时停止。可选的 `--notepad-batch-test` 面向 Windows 11 记事本，在独立临时页中仅填写 `AirCue 1111`，取消正文选区，聚焦空白查找框后运行。它通过本机环回提供分段指令，由 AirCue 真实点击、输入、回车并核对正文选区。没有使用云端密钥。测试结束后可撤销查找词和临时页文字。
+`--skydive-test` 还验证流式点击、中文输入、最终回车、单次计费，以及同窗切换输入框和文字被改写时停止。可选的 `--notepad-batch-test` 面向 Windows 11 记事本，在独立临时页中仅填写 `KoePilot 1111`，取消正文选区，聚焦空白查找框后运行。它通过本机环回提供分段指令，由 KoePilot 真实点击、输入、回车并核对正文选区。没有使用云端密钥。测试结束后可撤销查找词和临时页文字。
 
 ## 参考与许可
 

@@ -1,7 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Promote a delegation to a plan before any single-purpose media or
     // launcher shortcut can consume just one clause. Questions stay read-only.
@@ -64,7 +64,7 @@ namespace AirCue.Windows
         // A mention of a negative word isn't a request to cancel a job.
         internal static string DuringTask(string text)
         {
-            string s=Regex.Replace((text??"").Trim(), @"^(?:(?:小助手|aircue|请你|麻烦你|请|你)[，,\s]*)+", "", RegexOptions.IgnoreCase);
+            string s=Regex.Replace((text??"").Trim(), @"^(?:(?:小助手|koepilot|请你|麻烦你|请|你)[，,\s]*)+", "", RegexOptions.IgnoreCase);
             s=Regex.Replace(s,@"[，,！!。.\s、]","");
             if (s.Length==0 || s.Length>240) return "";
             if (Regex.IsMatch(s,@"^(?:不对|我?说错了|等一下我改口|改一下|改成|改为|换成|重新说|不是这个|不是那个|不是这样)+$"))
@@ -124,7 +124,7 @@ namespace AirCue.Windows
                 SkydiveVoice.IsLikelyMediaChatter(text, false) || !DualBrain.RequiresPlan(text)) return false;
             var s = text.Trim();
             if (Regex.IsMatch(s, @"^(?:如果|假如|假设|为什么|如何|怎么|你觉得|教我|告诉我|你会|你能做|介绍|解释|聊聊|请问|我刚才|我已经|什么是|怎样)|(?:了吗|过吗|了没)[?？。]*$")) return false;
-            bool addressed = Regex.IsMatch(s, @"^(?:请|麻烦|帮我|给我|替我|能不能帮我|你帮我|我想让你|我需要你|我要你|可以帮我|你能帮我|aircue|小助手)", RegexOptions.IgnoreCase);
+            bool addressed = Regex.IsMatch(s, @"^(?:请|麻烦|帮我|给我|替我|能不能帮我|你帮我|我想让你|我需要你|我要你|可以帮我|你能帮我|koepilot|小助手)", RegexOptions.IgnoreCase);
             if (Utterance.IsQuestion(s) && !(addressed && OutcomeGoal(s))) return false;
             return addressed || Deliverable(s) || AutonomousScenario.IsMatch(s) || Utterance.Direct(s) ||
                 Regex.IsMatch(s, @"^(?:去|在|从|到|先|依次|分别|搜索|搜一下|搜一搜|查一查|找一找|找找|找|查|挑|选一选|物色|推荐|选出|收集|调研|排查|对比|比较|整理|规划|制定|制作|生成|写一份|做一份|我想找|我要找|research\b|find\b|compare\b)", RegexOptions.IgnoreCase);

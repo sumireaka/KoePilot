@@ -11,7 +11,7 @@ using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Windows Graphics Capture (WGC) + Direct3D 11 live frame source.
     // Only used while a realtime call with screen sharing is active. Any

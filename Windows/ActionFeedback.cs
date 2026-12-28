@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Ported from macOS AirCue v0.6.0 ActionFeedback / AXReadout:
     // - timer-like label recognition (live clocks, media timers)

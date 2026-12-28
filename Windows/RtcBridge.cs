@@ -9,7 +9,7 @@ using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Forms = System.Windows.Forms;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal interface IRtcBridge : IDisposable
     {
@@ -40,7 +40,7 @@ namespace AirCue.Windows
     // SDP signaling and API credentials remain entirely on the managed side of the bridge.
     internal sealed class RtcBridge : IRtcBridge
     {
-        const string Page = "https://peer.aircue.invalid/";
+        const string Page = "https://peer.koepilot.invalid/";
         const string Disconnected = "实时通道已断开，请重新连接。";
         const string RuntimeError = "无法启动实时通道。请安装或更新 Microsoft Edge WebView2 运行时。";
         const int MaxMessage = 1024 * 1024;
@@ -114,7 +114,7 @@ namespace AirCue.Windows
                 var options = new CoreWebView2EnvironmentOptions(
                     "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling");
                 string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "AirCue", "WebRTC");
+                    "KoePilot", "WebRTC");
                 var env = await CoreWebView2Environment.CreateAsync(null, directory, options);
                 CheckSession();
                 var profile = env.CreateCoreWebView2ControllerOptions();

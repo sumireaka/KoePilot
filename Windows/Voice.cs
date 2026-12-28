@@ -10,7 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Both recognizers receive the same bounded, in-memory WAV. The microphone is
     // closed before recognition starts. Local dictation never falls back to HTTP.

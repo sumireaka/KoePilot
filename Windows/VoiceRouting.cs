@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // A provider may repeat a final or deliver it late, after the next speech
     // onset. Two rapid distinct utterances are valid.
@@ -213,7 +213,7 @@ namespace AirCue.Windows
         internal Action<string> LocalOpen=Desktop.OpenOrFocusApp;
         // Only a standalone, affirmative user request may start the one-shot loopback.
         static readonly Regex ListenSpeaker = new Regex(
-            @"^(?:(?:aircue|小助手|小cue|请问|请你?|麻烦你?|你?能不能|你?能否|你?可不可以|你?可以|帮我|给我|你)[，,\s]*){0,5}" +
+            @"^(?:(?:koepilot|小助手|小koe|请问|请你?|麻烦你?|你?能不能|你?能否|你?可不可以|你?可以|帮我|给我|你)[，,\s]*){0,5}" +
             @"(?:听(?:一听|听|一下|下)?|识别(?:一下)?|转写(?:一下)?)\s*" +
             @"(?:(?:电脑|系统)(?:里|上)?(?:正在|在)?(?:播放|放出|发出|放)?的?(?:外放(?:的?(?:声音|音频))?|声音|音频)|外放(?:的?(?:声音|音频))?)" +
             @"(?:可以吗|好吗|行吗|吧|吗)?[。！？?!.]*$", RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(50));
@@ -233,7 +233,7 @@ namespace AirCue.Windows
         internal static bool IsTaskStatusQuery(string text)
         {
             return !String.IsNullOrWhiteSpace(text) && text.Length <= 48 &&
-                Regex.IsMatch(text.Trim(), @"^(?:(?:aircue|小助手|小cue|请问)[，,\s]*)*(?:现在|当前|任务)?(?:做到哪(?:一步|里|儿)?了?|进行到哪(?:一步|里|儿)?了?|执行到哪(?:一步|里|儿)?了?|什么进度|任务进度(?:怎么样|如何)?|还在(?:做|执行|运行)吗)[。！？?!]*$", RegexOptions.IgnoreCase);
+                Regex.IsMatch(text.Trim(), @"^(?:(?:koepilot|小助手|小koe|请问)[，,\s]*)*(?:现在|当前|任务)?(?:做到哪(?:一步|里|儿)?了?|进行到哪(?:一步|里|儿)?了?|执行到哪(?:一步|里|儿)?了?|什么进度|任务进度(?:怎么样|如何)?|还在(?:做|执行|运行)吗)[。！？?!]*$", RegexOptions.IgnoreCase);
         }
 
         static readonly HashSet<string> InAppPanelNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
@@ -244,7 +244,7 @@ namespace AirCue.Windows
         internal static string OpenRequest(string text)
         {
             if (String.IsNullOrWhiteSpace(text) || Utterance.Refusal(text) || Utterance.IsQuestion(text)) return null;
-            var m=Regex.Match(text.Trim(),@"^(?:(?:aircue|小助手|小cue|请问|请你?|麻烦你?|你?能不能|你?能否|你?可不可以|你?可以|帮我|给我)[，,\s]*)*(?:打开|启动|切换到|切到|open )\s*(.{1,40}?)(?:可以吗|好吗|行吗|吧|吗)?[。！？?!]*$",RegexOptions.IgnoreCase);
+            var m=Regex.Match(text.Trim(),@"^(?:(?:koepilot|小助手|小koe|请问|请你?|麻烦你?|你?能不能|你?能否|你?可不可以|你?可以|帮我|给我)[，,\s]*)*(?:打开|启动|切换到|切到|open )\s*(.{1,40}?)(?:可以吗|好吗|行吗|吧|吗)?[。！？?!]*$",RegexOptions.IgnoreCase);
             string query=Regex.Replace(m.Groups[1].Value.Trim(),@"^[bBＢｂ]\s*站$","B站");
             if (!m.Success || AppCatalog.IsBlockedName(query) || InAppPanelNames.Contains(query)) return null;
             if (query.IndexOfAny(new[] { '搜', '查', '找', '点', '看', '播' }) >= 0) return null;

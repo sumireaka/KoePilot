@@ -5,7 +5,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // Ported from macOS Wave 5 (8fee8fd) OutputTokenBudget & OutputTruncatedError:
     // decoupled fast/structured/thinking output budgets + bounded auto-escalation.

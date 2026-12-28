@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class FakeRtcBridge : IRtcBridge
     {
@@ -256,7 +256,7 @@ namespace AirCue.Windows
             string custom = RealtimeProtocol.BuildSessionUpdate(false, false, "Cherry", true, speak:true,
                 customInstructions: "回答保持简短；不要输出 Markdown。");
             Check(custom.Contains("回答保持简短") && custom.Contains("用户补充偏好") &&
-                custom.IndexOf("你是 AirCue", StringComparison.Ordinal) < custom.IndexOf("用户补充偏好", StringComparison.Ordinal),
+                custom.IndexOf("你是 KoePilot", StringComparison.Ordinal) < custom.IndexOf("用户补充偏好", StringComparison.Ordinal),
                 "custom instructions append below realtime safety rules");
         }
 
@@ -641,7 +641,7 @@ namespace AirCue.Windows
                         Check(ducks==1 && speech==1, "real WebRTC filtered track and synthetic onset");
                         bridge.Mute(true);
 
-                        const string probe = "{\"type\":\"ping\",\"value\":\"aircue-win\"}";
+                        const string probe = "{\"type\":\"ping\",\"value\":\"koepilot-win\"}";
                         bridge.Send(probe);
                         string echoed = await echoTcs.Task;
                         Check(echoed == probe, "real datachannel echo");

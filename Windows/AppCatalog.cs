@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.Win32;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal sealed class InstalledApp
     {
@@ -32,7 +32,7 @@ namespace AirCue.Windows
             "event viewer", "component services", "computer management",
             "administrative", "odbc", "iscsi", "remote desktop", "mstsc",
             "debuggable", "verifier", "manuals", "documentation", "release notes", "license",
-            "aircue", "prompt for vs", "x64 native", "x86", "1password", "bitwarden", "keepass",
+            "koepilot", "prompt for vs", "x64 native", "x86", "1password", "bitwarden", "keepass",
             "lastpass", "dashlane", "enpass", "nordpass", "anydesk", "teamviewer",
             "faq", "additional tools", "gpuview", "wpr", "wpa"
         };

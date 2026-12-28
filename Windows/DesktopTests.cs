@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     // These tests use synthetic images only, never the user's desktop or input devices.
     internal static class DesktopTests

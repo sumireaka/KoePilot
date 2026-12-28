@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace AirCue.Windows
+namespace KoePilot.Windows
 {
     internal static class ChatStreamTests
     {
@@ -113,7 +113,7 @@ namespace AirCue.Windows
         {
             var server=new TcpListener(IPAddress.Loopback,0);
             server.Start();
-            string dir=Path.Combine(Path.GetTempPath(),"aircue-chat-cost-"+Guid.NewGuid().ToString("N"));
+            string dir=Path.Combine(Path.GetTempPath(),"koepilot-chat-cost-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             string path=Path.Combine(dir,"costs.jsonl");
             var previous=CostLedger.Current;
