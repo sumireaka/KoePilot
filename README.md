@@ -1,4 +1,4 @@
-# AirCue for Windows · 独立 Windows x64 原生版
+# KoePilot for Windows · 独立 Windows x64 原生版
 
 Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 4.8 + WPF + Win32 + Windows UI Automation + WebView2 + 共享 Rust 安全内核**，免装额外运行时、单压缩包解压即用。
 
@@ -37,8 +37,8 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 
 ## 快速开始
 
-1. 在 GitHub Releases 下载 **`AirCue-Windows-0.6.5-rc.2-x64.zip`**，右键**全部解压缩**到独立文件夹。
-2. 双击运行 `AirCue.exe`（首次若提示 SmartScreen，确认来源后点「更多信息 → 仍要运行」）。
+1. 在 GitHub Releases 下载 **`KoePilot-Windows-0.6.5-rc.2-x64.zip`**，右键**全部解压缩**到独立文件夹。
+2. 双击运行 `KoePilot.exe`（首次若提示 SmartScreen，确认来源后点「更多信息 → 仍要运行」）。
 3. 点击悬浮条齿轮打开「模型设置」，填入你自己的视觉模型与实时语音 API Key（支持阿里云百炼、OpenAI 兼容接口、DeepSeek 等）。
 4. 按 `Alt + 空格` 接通实时语音，或按 `Ctrl + Alt + 空格` 输入任务目标；随时按 **`Esc`** 急停。
 5. 可选安装与开机自启：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（加 `-StartWithWindows` 可创建开机启动项）。
@@ -58,14 +58,14 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 # 编译 Rust 安全内核 + Windows 客户端并运行全量离线测试
 powershell -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Test
 
-# 构建、测试并生成便携包 Windows\dist\AirCue-Windows-x64.zip 与 SHA256SUMS.txt
+# 构建、测试并生成便携包 Windows\dist\KoePilot-Windows-x64.zip 与 SHA256SUMS.txt
 powershell -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Package
 
 # 可选 WPF 环回集成测试（建议在桌面空闲时运行）
-.\Windows\bin\AirCue.Tests.exe --panel-test
-.\Windows\bin\AirCue.Tests.exe --horizon-test
-.\Windows\bin\AirCue.Tests.exe --steer-test
-.\Windows\bin\AirCue.Tests.exe --rtc-test
+.\Windows\bin\KoePilot.Tests.exe --panel-test
+.\Windows\bin\KoePilot.Tests.exe --horizon-test
+.\Windows\bin\KoePilot.Tests.exe --steer-test
+.\Windows\bin\KoePilot.Tests.exe --rtc-test
 ```
 
 构建脚本会自动下载并校验 SHA-256 的 Microsoft WebView2 SDK、`sherpa-onnx` CPU 运行库与 3D-Speaker 中文声纹模型。
