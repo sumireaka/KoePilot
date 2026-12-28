@@ -27,6 +27,6 @@ jobs:
         run: ./Windows/build.ps1 -Package
       - uses: actions/upload-artifact@v4
         with:
-          name: AirCue-Windows-x64
+          name: KoePilot-Windows-x64
           path: Windows/dist/
           if-no-files-found: error
