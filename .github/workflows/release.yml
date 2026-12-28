@@ -1,0 +1,95 @@
+name: Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.6.5-rc.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          node --version
+      - name: Build, run offline tests and package
+        shell: pwsh
+        run: ./Windows/build.ps1 -Package
+      - name: Prepare versioned release archive
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          $src = "Windows/dist/AirCue-Windows-x64.zip"
+          $named = "Windows/dist/AirCue-Windows-$ver-x64.zip"
+          Copy-Item -LiteralPath $src -Destination $named -Force
+          $hash = (Get-FileHash -LiteralPath $named -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -Encoding Ascii -LiteralPath "Windows/dist/SHA256SUMS.txt" -Value "$hash  AirCue-Windows-$ver-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AirCue-Windows-Release
+          path: Windows/dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AirCue-Windows-Release
+          path: dist
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          $notesFile = "docs/RELEASE-NOTES-$ver.md"
+          $bodyPath = "dist/release-body.md"
+          if (Test-Path -LiteralPath $notesFile) {
+            $body = Get-Content -Raw -Encoding UTF8 -LiteralPath $notesFile
+          } else {
+            $body = "AirCue for Windows $tag"
+          }
+          if (Test-Path -LiteralPath "dist/SHA256SUMS.txt") {
+            $sums = (Get-Content -Raw -LiteralPath "dist/SHA256SUMS.txt").Trim()
+            $fence = '```'
+            $body = $body.TrimEnd() + "`n`n## CI 构建 SHA-256 校验值`n`n" + $fence + "text`n" + $sums + "`n" + $fence + "`n"
+          }
+          Set-Content -Encoding UTF8 -LiteralPath $bodyPath -Value $body
+          $assets = @(Get-ChildItem -LiteralPath "dist" -File | Where-Object { $_.Name -like '*.zip' -or $_.Name -eq 'SHA256SUMS.txt' } | ForEach-Object { $_.FullName })
+          $isPre = $tag -match '-(rc|beta|alpha)'
+          & gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $editArgs = @('release', 'edit', $tag, '--title', "AirCue for Windows $tag", '--notes-file', $bodyPath)
+            if ($isPre) { $editArgs += '--prerelease' }
+            & gh @editArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+            & gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          } else {
+            $createArgs = @('release', 'create', $tag) + $assets + @('--title', "AirCue for Windows $tag", '--notes-file', $bodyPath)
+            if ($isPre) { $createArgs += '--prerelease' }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }
