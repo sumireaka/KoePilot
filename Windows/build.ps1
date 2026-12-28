@@ -59,7 +59,7 @@ try {
         'WPF\PresentationFramework', 'WPF\System.Speech', 'WPF\UIAutomationClient', 'WPF\UIAutomationTypes')
     $flags = @('/nologo', '/langversion:5', '/codepage:65001', '/optimize+', '/platform:x64', '/warn:4',
         '/win32manifest:KoePilot.manifest', '/resource:Panel.xaml,Panel.xaml', '/resource:Peer.html,Peer.html',
-        '/win32icon:AirCue.ico', "/r:$bin\Microsoft.Web.WebView2.Core.dll")
+        '/win32icon:KoePilot.ico', "/r:$bin\Microsoft.Web.WebView2.Core.dll")
     $flags += $refs | ForEach-Object { '/r:' + (Join-Path $framework ($_ + '.dll')) }
     # Project Windows.Media.Control for local playback. No browser extension or SDK.
     $runtime = Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL'
