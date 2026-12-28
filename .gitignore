@@ -1,0 +1,17 @@
+Windows/bin/
+Windows/obj/
+Windows/dist/
+Core/target/
+*.user
+*.env
+.env*
+*.log
+*.dat
+*.jsonl
+.DS_Store
+__pycache__/
+*.pyc
+SeedPreferences.json
+SeedCredentials.json
+**/SeedPreferences.json
+**/SeedCredentials.json

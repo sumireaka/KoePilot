@@ -1,0 +1,13 @@
+AirCue for Windows
+Copyright (c) 2026 AirCue Contributors and sumireaka
+
+This product is a Windows x64 native port derived from:
+- YuyanYYt/AirCue (https://github.com/YuyanYYt/AirCue), licensed under the Apache License, Version 2.0.
+  The shared Rust safety kernel in Core/ and core protocol/guard architectures originate from YuyanYYt/AirCue.
+
+This product also incorporates ideas and design patterns inspired by:
+- Lenfaa/SayHand (https://github.com/Lenfaa/SayHand), licensed under the MIT License (see Windows/SayHand-LICENSE.txt).
+
+Build-time dependencies downloaded and verified via SHA-256 in Windows/build.ps1:
+- Microsoft Edge WebView2 SDK (Microsoft Software License Terms; bundled as WebView2-LICENSE.txt / WebView2-NOTICE.txt).
+- sherpa-onnx CPU runtime and 3D-Speaker CAM++ zh-cn 16k model (see Windows/Speaker-NOTICES.txt).

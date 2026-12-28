@@ -1,0 +1,576 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AirCue WebRTC</title>
+<script>
+"use strict";
+(() => {
+  const host = window.chrome.webview;
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let peer, echoPeer, control, mic, micSource, localTrack, micGate, context, canvas, video, sender;
+  let speak = false, clearPending = () => {};
+  let pcmMode = false, loopbackMode = false, outputMuted = false, pcmNode, pcmGain, playCtx, playCursor = 0, playSources = [];
+  let guarded = false, muted = false, stopped = false, pendingFrame = 0, answerTimer, disconnectTimer;
+  const output = new Audio();
+  const emit = (kind, value = "") => {
+    if (!stopped) host.postMessage({kind, value: String(value)});
+  };
+
+  function stopPlayback() {
+    for (const s of playSources) { try { s.stop(); } catch {} }
+    playSources = [];
+    playCursor = 0;
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    if (micGate) micGate.reset();
+    clearTimeout(answerTimer);
+    clearTimeout(disconnectTimer);
+    stopPlayback();
+    if (pcmNode) { try { pcmNode.disconnect(); } catch {} }
+    if (pcmGain) { try { pcmGain.disconnect(); } catch {} }
+    if (micSource) { try { micSource.disconnect(); } catch {} micSource = null; }
+    if (mic) mic.getTracks().forEach(track => track.stop());
+    if (video) video.stop();
+    output.muted = true;
+    output.srcObject = null;
+    if (context) context.close().catch(() => {});
+    if (playCtx) playCtx.close().catch(() => {});
+    if (control) control.close();
+    if (peer) peer.close();
+    if (echoPeer) echoPeer.close();
+  }
+
+  function fail(reason) {
+    emit("failure", reason);
+    stop();
+  }
+  addEventListener("pagehide", stop);
+
+  // Only post-AEC microphone samples enter here. The host supplies a playback
+  // flag from render-session meters, never a second audio track or a recording.
+  function createMicGate(rate, block, send) {
+    const ms = 1000 * block / rate;
+    // Hold the first blocks across one render-meter poll, so a newly started
+    // player cannot win the race to the local speech detector.
+    const onsetDelay = Math.ceil(110 / ms), lookback = Math.ceil(360 / ms);
+    const silence = new Float32Array(block);
+    let floor = 0.002, residual = 0, strong = 0, quiet = 0;
+    let voiced = false, duck = false, check = 0, waiting = 0, release = 0, reference = 0, sustained = 0;
+    let history = [], silentMs = 0, silent = false, protectedLast = false;
+    function lower(on) {
+      if (duck === on) return;
+      duck = on;
+      send("duck", on ? "on" : "off");
+    }
+    function reset(hold = false) {
+      // Keep volume low over a short pause, but close the mic gate and
+      // require a fresh near-end check before passing the next sentence.
+      release = hold ? 390 : 0;
+      if (!hold) lower(false);
+      voiced = false;
+      strong = quiet = check = waiting = reference = sustained = 0;
+      history = [];
+    }
+    function accept() {
+      voiced = true;
+      strong = quiet = check = sustained = 0;
+      send("speech");
+    }
+    function process(input, protect) {
+      let sum = 0, peak = 0;
+      for (const value of input) {
+        sum += value * value;
+        peak = Math.max(peak, Math.abs(value));
+      }
+      // Monitor the real mic before gating. Digital silence is not the same
+      // as a quiet room or a user who simply hasn't spoken yet.
+      silentMs = peak < 0.00005 ? silentMs + ms : 0;
+      if (silent !== (silentMs >= 6000)) {
+        silent = !silent;
+        send("mic-silent", silent ? "yes" : "no");
+      }
+      const rms = Math.sqrt(sum / input.length);
+      residual *= Math.exp(-ms / 2200);
+      const threshold = Math.max(0.005, floor * 2.6, protect && release <= 0 ? residual : 0);
+
+      // Preserve a sentence that began before a video started.
+      if (voiced) {
+        lower(protect);
+        quiet = rms < Math.max(0.003, floor * 1.5, Math.min(0.012, reference * 0.15)) ? quiet + ms : 0;
+        history.push(input.slice());
+        const out = history.shift();
+        if (quiet >= Math.max(235, ms * (history.length + 1))) reset(protect);
+        return out;
+      }
+      if (!protect && (protectedLast || duck)) reset();
+      if (release > 0) {
+        release -= ms;
+        if (release <= 0) lower(false);
+      }
+      protectedLast = protect;
+      history.push(input.slice());
+      // Before a candidate, retain only the beginning of the word. Grow
+      // the buffer during verification so a softer second syllable survives.
+      if (history.length > (check || waiting || !protect ? lookback : Math.ceil(100 / ms))) history.shift();
+
+      if (waiting) {
+        // A busy UI may delay Windows volume control. Never count samples
+        // recorded before the host handled the request as proof of speech.
+        waiting += ms;
+        if (waiting > 500) reset();
+        return silence;
+      }
+      if (check) {
+        // Sound from a speaker falls with its app volume. Give Windows time
+        // to apply the change before checking for a continuing nearby voice.
+        check += ms;
+        const continuing = Math.max(0.0025, Math.min(0.009, reference * 0.105));
+        if (check >= 95 && rms >= continuing) sustained += ms;
+        if (sustained >= 38) {
+          accept();
+          return history.shift();
+        }
+        if (check >= 265) {
+          residual = Math.max(residual, 1.55 * reference);
+          reset();
+        }
+        return silence;
+      }
+      if (rms >= threshold) {
+        strong += ms;
+        reference = Math.max(reference, rms);
+        if (strong >= (protect ? 40 : 110)) {
+          if (!protect) accept();
+          else if (duck) { release = 0; check = 1; }
+          else { waiting = 1; lower(true); }
+        }
+      } else {
+        strong = reference = 0;
+        floor = Math.min(0.008, 0.96 * floor + 0.04 * rms);
+      }
+      // Keep the server VAD clock running with silence while withholding
+      // unverified input. Neither local barge-in nor ASR sees a failed probe.
+      if (protect || history.length <= onsetDelay) return silence;
+      return history.shift();
+    }
+    function clear() {
+      reset();
+      floor = 0.002;
+      residual = silentMs = 0;
+      if (silent) send("mic-silent", "no");
+      silent = false;
+    }
+    function duckReady() {
+      if (waiting) { waiting = 0; check = 1; }
+    }
+    return {process, reset:clear, duckReady};
+  }
+
+  async function openAudioGraph(preferRate) {
+    if (preferRate) {
+      try { context = new AudioContext({sampleRate:preferRate}); }
+      catch { context = new AudioContext(); }
+    } else context = new AudioContext();
+    if (loopbackMode) {
+      // Synthetic input for --rtc-test. The host denies mic access in this mode.
+      micSource = context.createConstantSource();
+      micSource.offset.value = 0.027;
+      micSource.start();
+    } else micSource = context.createMediaStreamSource(mic);
+    const size = context.sampleRate <= 24000 ? 512 : 1024;
+    micGate = createMicGate(context.sampleRate, size, emit);
+    pcmNode = context.createScriptProcessor(size, 1, 1);
+    await context.resume();
+  }
+
+  function microphoneBlock(ev) {
+    if (stopped || muted || (!loopbackMode && !localTrack?.enabled)) return null;
+    return micGate.process(ev.inputBuffer.getChannelData(0), guarded);
+  }
+
+  async function gather(pc) {
+    const end = performance.now() + 3200;
+    while (!stopped && pc.iceGatheringState !== "complete" && performance.now() < end) await wait(25);
+    if (stopped) return null;
+    const sdp = pc.localDescription.sdp;
+    if (!sdp.includes("a=candidate:")) { fail("ice"); return null; }
+    return sdp;
+  }
+
+  function prefer(transceiver, kind, mime) {
+    if (!transceiver.setCodecPreferences || !RTCRtpSender.getCapabilities) return;
+    const codecs = RTCRtpSender.getCapabilities(kind).codecs;
+    const priority = codec => codec.mimeType.toLowerCase() === mime ? 0 : 1;
+    transceiver.setCodecPreferences([...codecs].sort((a,b) => priority(a) - priority(b)));
+  }
+
+  function receive(channel) {
+    channel.binaryType = "arraybuffer";
+    channel.onmessage = event => {
+      const payload = typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data);
+      if (payload.length > 1048576) return fail("data");
+      emit("message", payload);
+    };
+  }
+
+  // For the optional local integration test only. No microphones, media playback,
+  // desktop access, provider credentials, or signaling requests are involved.
+  async function inspectLoopbackVideo(track) {
+    const reader = new MediaStreamTrackProcessor({track}).readable.getReader();
+    const probe = document.createElement("canvas");
+    probe.width = probe.height = 1;
+    const ctx = probe.getContext("2d", {willReadFrequently:true});
+    try {
+      while (!stopped) {
+        const {done, value:frame} = await reader.read();
+        if (done) break;
+        let size, color;
+        try {
+          size = frame.displayWidth + "x" + frame.displayHeight;
+          ctx.drawImage(frame, 10, 10, 1, 1, 0, 0, 1, 1);
+          const [r,g,b] = ctx.getImageData(0,0,1,1).data;
+          color = Math.max(r,g,b) < 25 ? "black" : b > r+40 ? "blue" : r > b+100 ? "red" : "other";
+        } finally { frame.close(); }
+        const stats = await echoPeer.getStats();
+        for (const row of stats.values()) {
+          if (row.type !== "inbound-rtp" || row.kind !== "video" || !(row.framesDecoded > 0)) continue;
+          emit("decoded", size + ":" + color + ":" + (stats.get(row.codecId)?.mimeType || "unknown"));
+        }
+      }
+    } finally { reader.releaseLock(); }
+  }
+
+  async function answerLoopback(offer) {
+    echoPeer = new RTCPeerConnection({iceServers: []});
+    echoPeer.ontrack = ({track}) => {
+      if (track.kind === "video") inspectLoopbackVideo(track).catch(() => emit("decoded", "probe-error"));
+    };
+    echoPeer.ondatachannel = ({channel}) => {
+      channel.onmessage = event => channel.send(event.data);
+    };
+    await echoPeer.setRemoteDescription({type:"offer", sdp:offer});
+    await echoPeer.setLocalDescription(await echoPeer.createAnswer());
+    const sdp = await gather(echoPeer);
+    if (sdp) emit("loopback", sdp);
+  }
+
+  // Ask the browser to remove local system playback at capture time.
+  // Even when "all" is supported, keep the local playback check active.
+  async function openMicStream(preferRate) {
+    const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: false, channelCount: 1 };
+    if (preferRate) base.sampleRate = {ideal:preferRate};
+    const stream = await navigator.mediaDevices.getUserMedia({audio:base,video:false});
+    const track = stream.getAudioTracks()[0];
+    if (!track || stopped || /stereo[\s-]*mix|what\s*(?:u|you)\s*hear|wave\s*out\s*mix|loop[\s-]*back|立体声混音|立體聲混音|回环录音|监听输出|扬声器回录|系统混音|cable(?:-[a-z])? output|voicemeeter (?:aux |vaio3 )?output/i.test(track.label)) {
+      stream.getTracks().forEach(t => t.stop());
+      if (!stopped) fail("loopback-input");
+      throw new Error("Input device unavailable");
+    }
+    track.enabled=false;
+    try {
+      await track.applyConstraints({...base,echoCancellation:{exact:"all"}});
+    } catch {
+      // Keep the original mic constraints and let the host gate playback.
+    }
+    emit("isolation",track.getSettings().echoCancellation === "all" ? "all" : "basic");
+    return stream;
+  }
+
+  async function begin(config) {
+    if (peer || stopped) return;
+    if (!window.isSecureContext || !window.RTCPeerConnection) return fail("unsupported");
+    guarded = !!config.guarded;
+    loopbackMode = !!config.loopback;
+    speak = config.speak === true;
+    muted = config.muted;
+    peer = new RTCPeerConnection({iceServers: [], bundlePolicy:"max-bundle"});
+    peer.onconnectionstatechange = () => {
+      clearTimeout(disconnectTimer);
+      if (peer.connectionState === "failed" || peer.connectionState === "closed") fail("connection");
+      if (peer.connectionState === "disconnected")
+        disconnectTimer = setTimeout(() => fail("connection"), 6000);
+    };
+    peer.ontrack = ({track}) => {
+      if (config.loopback || track.kind !== "audio" || stopped) return;
+      if (!speak) { track.enabled=false; return; }
+      output.srcObject = new MediaStream([track]);
+      output.play().catch(() => { if (!stopped) fail("audio"); });
+    };
+    peer.ondatachannel = ({channel}) => receive(channel);
+
+    let audio;
+    try {
+      if (!loopbackMode) {
+        const stream = await openMicStream();
+        if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+        mic = stream;
+        localTrack = mic.getAudioTracks()[0];
+        localTrack.enabled = false;
+        localTrack.onended = () => fail("mic");
+      }
+      await openAudioGraph();
+      if (stopped) return;
+      const destination = context.createMediaStreamDestination();
+      destination.channelCount = 1;
+      pcmNode.onaudioprocess = ev => {
+        const output = ev.outputBuffer.getChannelData(0);
+        const input = microphoneBlock(ev);
+        if (input) output.set(input);
+        else output.fill(0);
+      };
+      micSource.connect(pcmNode);
+      pcmNode.connect(destination);
+      const filtered = destination.stream;
+      audio = peer.addTransceiver(filtered.getAudioTracks()[0], {direction:"sendrecv", streams:[filtered]});
+    } catch { return fail("mic"); }
+    prefer(audio, "audio", "audio/opus");
+
+    if (config.video) {
+      // No getDisplayMedia or camera. captureStream(0) only pushes approved
+      // canvas updates explicitly requested below through requestFrame().
+      canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      canvas.getContext("2d", {alpha:false}).fillRect(0,0,1280,720);
+      const stream = canvas.captureStream(0);
+      video = stream.getVideoTracks()[0];
+      video.contentHint = "detail";
+      const t = peer.addTransceiver(video, {direction:"sendonly", streams:[stream]});
+      prefer(t, "video", "video/h264");
+      sender = t.sender;
+    }
+
+    control = peer.createDataChannel(config.channel, {ordered:true});
+    receive(control);
+    control.onerror = control.onclose = () => fail("data");
+    control.onopen = () => {
+      clearTimeout(answerTimer);
+      if (localTrack) localTrack.enabled = !muted;
+      emit("open");
+    };
+    await peer.setLocalDescription(await peer.createOffer());
+    const offer = await gather(peer);
+    if (!offer) return;
+    emit("offer", offer);
+    if (config.loopback) await answerLoopback(offer);
+  }
+
+  async function counters() {
+    let encoded = 0, bytes = 0;
+    for (const row of (await sender.getStats()).values()) {
+      if (row.type !== "outbound-rtp" || row.kind !== "video") continue;
+      encoded += row.framesEncoded || 0;
+      bytes += row.bytesSent || 0;
+    }
+    return {encoded, bytes};
+  }
+
+  async function pushFrame({id, jpeg}) {
+    if (!video || !sender || video.readyState !== "live") return emit("frame-error", id);
+    pendingFrame = id;
+    let image;
+    try {
+      const bytes = Uint8Array.from(atob(jpeg), c => c.charCodeAt(0));
+      image = await createImageBitmap(new Blob([bytes], {type:"image/jpeg"}));
+      const before = await counters();
+      if (stopped || pendingFrame !== id) return;
+      const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+      canvas.width = Math.max(2, 2 * Math.round(image.width * scale / 2));
+      canvas.height = Math.max(2, 2 * Math.round(image.height * scale / 2));
+      const ctx = canvas.getContext("2d");
+      // Retry only this still if the encoder drops the first frame at startup.
+      for (let n=0; n<18 && !stopped && pendingFrame === id; n++) {
+        if (n % 3 === 0) {
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+          video.enabled = true;
+          video.requestFrame();
+        }
+        await wait(80);
+        if (stopped || pendingFrame !== id) return;
+        const now = await counters();
+        if (now.encoded > before.encoded && now.bytes > before.bytes) return emit("frame", id);
+      }
+    } catch { /* Never send data or browser error details back as diagnostics. */ }
+    finally { if (image) image.close(); }
+    emit("frame-error", id);
+  }
+
+  function encodeBase64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+
+  function decodeBase64(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function beginPcm(config) {
+    if (peer || pcmMode || stopped) return;
+    if (!window.isSecureContext || !window.AudioContext) return fail("unsupported");
+    pcmMode = true;
+    loopbackMode = !!config.loopback;
+    guarded = !!config.guarded;
+    speak = config.speak === true;
+    muted = !!config.muted;
+    try {
+      const targetRate = 16000;
+      if (!loopbackMode) {
+        const stream = await openMicStream(targetRate);
+        if (stopped) { stream.getTracks().forEach(t => t.stop()); return; }
+        mic = stream;
+        localTrack = mic.getAudioTracks()[0];
+        localTrack.enabled = !muted;
+        localTrack.onended = () => fail("mic");
+      }
+      await openAudioGraph(targetRate);
+      if (stopped) return;
+
+      // Native 16 kHz AudioContext resampling, with a continuous fallback if unsupported.
+      pcmGain = context.createGain();
+      pcmGain.gain.value = 0;
+      const srcRate = context.sampleRate || targetRate;
+      const ratio = srcRate / targetRate;
+      let resampleAcc = 0;
+      let resampleSum = 0;
+      let resampleCount = 0;
+      let pending = [];
+      let pendingLen = 0;
+      clearPending=()=>{ pending=[]; pendingLen=0; resampleAcc=resampleSum=resampleCount=0; };
+      pcmNode.onaudioprocess = ev => {
+        const input = microphoneBlock(ev);
+        if (!input) return;
+        let chunk;
+        if (Math.abs(srcRate - targetRate) < 1) {
+          chunk = new Int16Array(input.length);
+          for (let i = 0; i < input.length; i++) {
+            const s = Math.max(-1, Math.min(1, input[i]));
+            chunk[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7FFF);
+          }
+        } else {
+          // Continuous-phase boxcar averaging low-pass resampler (zero dropped samples, zero boundary clicks)
+          const out = [];
+          for (let i = 0; i < input.length; i++) {
+            resampleSum += input[i];
+            resampleCount++;
+            resampleAcc += 1;
+            if (resampleAcc >= ratio) {
+              const avg = resampleCount > 0 ? (resampleSum / resampleCount) : input[i];
+              const s = Math.max(-1, Math.min(1, avg));
+              out.push(s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7FFF));
+              resampleAcc -= ratio;
+              resampleSum = 0;
+              resampleCount = 0;
+            }
+          }
+          if (out.length === 0) return;
+          chunk = Int16Array.from(out);
+        }
+        pending.push(chunk);
+        pendingLen += chunk.length;
+        if (pendingLen >= 1024) {
+          const merged = new Int16Array(pendingLen);
+          let off = 0;
+          for (const part of pending) { merged.set(part, off); off += part.length; }
+          pending = [];
+          pendingLen = 0;
+          emit("pcm", encodeBase64(new Uint8Array(merged.buffer)));
+        }
+      };
+      micSource.connect(pcmNode);
+      pcmNode.connect(pcmGain);
+      pcmGain.connect(context.destination);
+      emit("open");
+    } catch { return fail("mic"); }
+  }
+
+  function playPcm(b64, rate) {
+    if (stopped || !b64) return;
+    if (loopbackMode) { emit("pcm", b64); return; }
+    if (!speak || outputMuted) return;
+    try {
+      const sr = rate && rate >= 8000 && rate <= 48000 ? rate : 24000;
+      if (!playCtx) playCtx = new AudioContext();
+      if (playCtx.state === "suspended") playCtx.resume().catch(() => {});
+      const bytes = decodeBase64(b64);
+      const count = Math.floor(bytes.byteLength / 2);
+      if (count <= 0) return;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, count * 2);
+      const buffer = playCtx.createBuffer(1, count, sr);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < count; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+      const src = playCtx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(playCtx.destination);
+      const now = playCtx.currentTime;
+      const when = Math.max(now + 0.015, playCursor);
+      playCursor = when + buffer.duration;
+      playSources.push(src);
+      src.onended = () => {
+        const i = playSources.indexOf(src);
+        if (i >= 0) playSources.splice(i, 1);
+      };
+      src.start(when);
+    } catch { /* Ignore malformed audio chunk without leaking details. */ }
+  }
+
+  host.addEventListener("message", async ({data}) => {
+    if (stopped) return;
+    try {
+      switch (data.kind) {
+        case "start": await begin(data); break;
+        case "startPcm": await beginPcm(data); break;
+        case "answer":
+          answerTimer = setTimeout(() => fail("timeout"), 10000);
+          await peer.setRemoteDescription({type:"answer", sdp:data.sdp});
+          break;
+        case "send":
+          if (control.readyState !== "open" || control.bufferedAmount > 2097152) return fail("data");
+          control.send(data.message);
+          break;
+        case "pcmOut": playPcm(data.data, data.rate); break;
+        case "output":
+          outputMuted = !!data.muted;
+          if (outputMuted) stopPlayback();
+          break;
+        case "duck-ready":
+          if (micGate) micGate.duckReady();
+          break;
+        case "guard":
+          if (data.listening && micGate) { micGate.reset(); clearPending(); }
+          guarded = !!data.guarded;
+          break;
+        case "mute":
+          muted = data.muted;
+          if (muted) {
+            clearPending();
+            if (micGate) micGate.reset();
+          }
+          if (localTrack) localTrack.enabled = !muted && (pcmMode || control?.readyState === "open");
+          break;
+        case "frame": await pushFrame(data); break;
+        case "pauseVideo":
+          pendingFrame = 0;
+          if (video && video.readyState === "live") {
+            video.enabled = false;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "black";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            video.requestFrame();
+          }
+          break;
+        case "cancelFrame": if (pendingFrame === data.id) pendingFrame = 0; break;
+        case "stop": stop(); break;
+      }
+    } catch { fail(data.kind === "answer" ? "answer" : "connection"); }
+  });
+  emit("ready");
+})();
+</script>

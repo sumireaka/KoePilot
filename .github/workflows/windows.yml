@@ -1,0 +1,32 @@
+name: Windows portable build
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'Windows/**'
+      - 'Core/**'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'Windows/**'
+      - 'Core/**'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, run offline tests and package
+        shell: pwsh
+        run: ./Windows/build.ps1 -Package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AirCue-Windows-x64
+          path: Windows/dist/
+          if-no-files-found: error
