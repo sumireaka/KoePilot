@@ -43,7 +43,6 @@ namespace KoePilot.Windows
                 {
                     int confirmPrompts = 0;
                     FakeRtcBridge fakeBridge = null;
-                    bool testFrames=false;
                     int captureThread=0;
                     // Panel integration is a localhost-only fixture. Never capture real
                     // desktop content or inject actual actions while testing the task loop.
@@ -61,7 +60,6 @@ namespace KoePilot.Windows
                     };
                     controller.ConfirmDialog = (title, body) => { confirmPrompts++; return true; };
                     controller.LiveFactory = p => {
-                        p.LiveScreen=testFrames;
                         fakeBridge = new FakeRtcBridge();
                         fakeBridge.OnStarted = b => b.EmitOffer("v=0\r\na=candidate:1\r\n");
                         fakeBridge.OnAnswer = (b, sdp) => {
@@ -388,10 +386,19 @@ namespace KoePilot.Windows
                             await WaitFor(view, "已回复");
                             if (!fakeBridge.Disposed) throw new Exception("Hangup did not dispose live bridge.");
                             if (captureThread!=0) throw new Exception("Frame capture while disabled.");
-                            testFrames=true;
+                            // Reconnect under the same scope; then explicitly enable sharing.
                             Click(view, "LiveToggle");
                             await WaitFor(view, "实时通话中");
-                            if (confirmPrompts != 1) throw new Exception("Repeated consent prompt for already-consented host!");
+                            if (confirmPrompts != 1) throw new Exception("Repeated consent for unchanged scope!");
+                            Click(view, "StopOrHide");
+                            await Task.Delay(100);
+                            if (!fakeBridge.Disposed) throw new Exception("Second hangup did not dispose live bridge.");
+                            controller.Configure("LiveTab");
+                            ((CheckBox)view.FindName("LiveScreen")).IsChecked = true;
+                            Click(view, "Save");
+                            Click(view, "LiveToggle");
+                            await WaitFor(view, "实时通话中");
+                            if (confirmPrompts != 2) throw new Exception("Screen sharing requires renewed consent!");
                             for(int i=0;i<40 && fakeBridge.FrameCount==0;i++) await Task.Delay(50);
                             int ui=System.Threading.Thread.CurrentThread.ManagedThreadId;
                             if (captureThread==0 || captureThread==ui || fakeBridge.FrameThread!=ui || fakeBridge.FrameCount!=1)
@@ -417,7 +424,10 @@ namespace KoePilot.Windows
 
                             // Exercise the real panel routing with two isolated sockets, no hardware or account.
                             var separate = new AsrFixture();
-                            controller.LiveFactory = p => { p.LiveScreen = false; return separate.Session(); };
+                            controller.Configure("LiveTab");
+                            ((CheckBox)view.FindName("LiveScreen")).IsChecked = false;
+                            Click(view, "Save");
+                            controller.LiveFactory = p => separate.Session();
                             controller.ExternalMediaProbe = () => false;
                             controller.SpeakerTranscriber = delegate { listens++; return Task.FromResult("打开 B 站"); };
                             int beforeAsr = opens;

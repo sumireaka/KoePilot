@@ -4,7 +4,7 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 
 **简体中文** | [English](README.en.md)
 
-[![Release](https://img.shields.io/badge/Release-v0.6.5--rc.2-007AFF?style=flat-square)](docs/RELEASE-NOTES-0.6.5-rc.2.md)
+[![Releases](https://img.shields.io/github/v/release/sumireaka/KoePilot?include_prereleases&style=flat-square)](https://github.com/sumireaka/KoePilot/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-1D1D1F?style=flat-square)](#快速开始)
 [![Runtime](https://img.shields.io/badge/Runtime-.NET%20Framework%204.8%20%2B%20Rust-F05138?style=flat-square)](#从源码构建与测试)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -37,16 +37,17 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 
 ## 快速开始
 
-1. 在 GitHub Releases 下载 **`KoePilot-Windows-0.6.5-rc.2-x64.zip`**，右键**全部解压缩**到独立文件夹。
-2. 双击运行 `KoePilot.exe`（首次若提示 SmartScreen，确认来源后点「更多信息 → 仍要运行」）。
+1. 在 [GitHub Releases](https://github.com/sumireaka/KoePilot/releases) 下载对应版本的 **`KoePilot-Windows-<版本>-x64.zip`**，核对 `SHA256SUMS.txt` 后完整解压到独立文件夹。已有 `v0.6.5-rc.2` 的历史发布包仍使用 `AirCue-Windows-*` 命名；请勿把旧包与新源码混用。
+2. 运行新包中的 `KoePilot.exe`（历史 AirCue 包为 `AirCue.exe`）。当前候选版未签名，请核对下载来源与校验值。
 3. 点击悬浮条齿轮打开「模型设置」，填入你自己的视觉模型与实时语音 API Key（支持阿里云百炼、OpenAI 兼容接口、DeepSeek 等）。
-4. 按 `Alt + 空格` 接通实时语音，或按 `Ctrl + Alt + 空格` 输入任务目标；随时按 **`Esc`** 急停。
+4. 按 `Alt + 空格` 接通实时语音，或按 `Ctrl + Alt + 空格` 输入任务目标；随时按 **`Esc`** 急停。实时自动看屏默认关闭，需要在设置中主动开启；改变实时模型、服务或共享范围后将重新确认。
 5. 可选安装与开机自启：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（加 `-StartWithWindows` 可创建开机启动项）。
 
 详细使用、设置项、声纹录入与验收记录见：
 - [Windows 完整功能与使用手册](Windows/README.md)
 - [macOS v0.6.1–v0.6.5 移植对齐清单](docs/Windows-vs-macOS-v0.6.5.md)
-- [v0.6.5-rc.2 发布说明](docs/RELEASE-NOTES-0.6.5-rc.2.md)
+- [v0.6.5-rc.3 候选版说明](docs/RELEASE-NOTES-0.6.5-rc.3.md)
+- [v0.6.5-rc.2 历史发布说明](docs/RELEASE-NOTES-0.6.5-rc.2.md)
 
 ---
 

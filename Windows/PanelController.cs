@@ -1116,7 +1116,8 @@ namespace KoePilot.Windows
             catch (ArgumentException ex) { ShowBubble(ex.Message, true); return; }
 
             string authority = endpoint.GetLeftPart(UriPartial.Authority);
-            if (!String.Equals(prefs.LiveConsentHost, authority, StringComparison.OrdinalIgnoreCase))
+            string consentScope = prefs.ConsentScopeFor(endpoint, useWs);
+            if (!String.Equals(prefs.LiveConsentScope, consentScope, StringComparison.Ordinal))
             {
                 string provider = prefs.LiveOpenAI ? "OpenAI Realtime (WebRTC)"
                     : useWs ? "百炼实时 (WebSocket)" : "百炼实时 (WebRTC)";
@@ -1130,7 +1131,8 @@ namespace KoePilot.Windows
                 if (!ConfirmDialog("KoePilot · 实时双向语音", prompt)) return;
                 try
                 {
-                    prefs.LiveConsentHost = authority;
+                    prefs.LiveConsentHost = "";
+                    prefs.LiveConsentScope = consentScope;
                     prefs.Save(settingsFile);
                 }
                 catch (Exception) { }
@@ -4413,8 +4415,8 @@ namespace KoePilot.Windows
                 CostDailyLimit = costDaily,
                 CostTotalLimit = costTotal,
                 SecondLookEnabled = prefs.SecondLookEnabled,
-                SchemaVersion = 2,
-                LiveConsentHost = prefs.LiveConsentHost,
+                SchemaVersion = 3,
+                LiveConsentScope = prefs.LiveConsentScope,
                 OtherProfiles = prefs.OtherProfiles == null ? new List<ModelProfile>() : new List<ModelProfile>(prefs.OtherProfiles)
             };
             bool cloud = Get<CheckBox>("Cloud").IsChecked == true;
@@ -4427,6 +4429,7 @@ namespace KoePilot.Windows
             try
             {
                 if (cloud && draft.VoiceUrl.Length == 0) throw new ArgumentException("请填写语音服务地址。");
+                if (!draft.SameLiveConsentConfiguration(prefs)) draft.LiveConsentScope = "";
                 draft.OtherProfiles.RemoveAll(p => String.Equals(p.Name, draft.EffectiveProfileName(), StringComparison.OrdinalIgnoreCase));
                 draft.Save(settingsFile);
                 prefs = draft;

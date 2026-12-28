@@ -4,7 +4,7 @@ Real-time voice & vision autonomous desktop agent for Windows 10/11, built with 
 
 [简体中文](README.md) | **English**
 
-[![Release](https://img.shields.io/badge/Release-v0.6.5--rc.2-007AFF?style=flat-square)](docs/RELEASE-NOTES-0.6.5-rc.2.md)
+[![Releases](https://img.shields.io/github/v/release/sumireaka/KoePilot?include_prereleases&style=flat-square)](https://github.com/sumireaka/KoePilot/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-1D1D1F?style=flat-square)](#quick-start)
 [![Runtime](https://img.shields.io/badge/Runtime-.NET%20Framework%204.8%20%2B%20Rust-F05138?style=flat-square)](#build--test-from-source)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -30,12 +30,12 @@ Real-time voice & vision autonomous desktop agent for Windows 10/11, built with 
 
 ## Quick Start
 
-1. Download **`KoePilot-Windows-0.6.5-rc.2-x64.zip`** from GitHub Releases and extract it to its own folder.
+1. Download the versioned **`KoePilot-Windows-<version>-x64.zip`** from [GitHub Releases](https://github.com/sumireaka/KoePilot/releases), verify `SHA256SUMS.txt`, and extract it to its own folder. The historical `v0.6.5-rc.2` release still uses `AirCue-Windows-*` archive names and `AirCue.exe`; do not mix its binaries with newer source.
 2. Run `KoePilot.exe` (this release candidate is unsigned; click *More info → Run anyway* if SmartScreen appears).
 3. Open Settings from the floating capsule to configure your vision model and realtime voice API key.
 4. Press `Alt + Space` for live voice or `Ctrl + Alt + Space` for text input; press **`Esc`** anytime to stop immediately.
 
-See [Windows User Guide (Chinese)](Windows/README.md), [macOS v0.6.5 Parity Report](docs/Windows-vs-macOS-v0.6.5.md), and [Release Notes](docs/RELEASE-NOTES-0.6.5-rc.2.md).
+See [Windows User Guide (Chinese)](Windows/README.md), [macOS v0.6.5 Parity Report](docs/Windows-vs-macOS-v0.6.5.md), and [rc.3 candidate notes](docs/RELEASE-NOTES-0.6.5-rc.3.md), and [historical rc.2 notes](docs/RELEASE-NOTES-0.6.5-rc.2.md).
 
 ---
 

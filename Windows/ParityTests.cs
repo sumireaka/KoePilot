@@ -473,7 +473,7 @@ namespace KoePilot.Windows
             var bridge = new FakeRtcBridge();
             var socket = new FakeRealtimeSocket();
             var prefs = new Preferences {
-                IndependentAsr = false, LiveUrl = "https://dashscope.aliyuncs.com",
+                IndependentAsr = false, LiveScreen = true, LiveUrl = "https://dashscope.aliyuncs.com",
                 LiveModel = "qwen3-omni-flash-realtime",
                 LiveKey = "sk-test-key"
             };

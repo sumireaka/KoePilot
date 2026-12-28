@@ -388,7 +388,7 @@
                           Template="{StaticResource WindowSelector}" FontSize="13" Margin="8,0,6,0"/>
                 <TextBlock VerticalAlignment="Center" FontSize="13" Text="再断句"/>
               </DockPanel>
-              <CheckBox x:Name="LiveScreen" IsChecked="True" Margin="0,14,0,0" VerticalContentAlignment="Center">
+              <CheckBox x:Name="LiveScreen" IsChecked="False" Margin="0,14,0,0" VerticalContentAlignment="Center">
                 <TextBlock Text="实时通话时自动看屏（推荐：支持边看边聊与实时操控）" TextWrapping="Wrap"/>
               </CheckBox>
               <TextBlock Style="{StaticResource Note}" Text="说话与画面变化时自动发送低分辨率桌面帧，自动跳过密码框、终端和系统安全窗口，绝不开启摄像头。" Margin="20,4,0,0"/>

@@ -99,7 +99,7 @@ namespace KoePilot.Windows
         public bool IndependentAsr = true;
         public int LiveSilenceMs = StreamingAsr.DefaultSilenceMs;
         public bool DualEnabled, LiveOpenAI;
-        public bool LiveScreen = true;
+        public bool LiveScreen = false;
         // Global display-only teaching mode. It never expands action authority.
         public bool GuideMode;
         // 0 = standard voiceprint thresholds, 1 = relaxed (fewer false rejects).
@@ -119,14 +119,35 @@ namespace KoePilot.Windows
         // These three settings are global and stay with the installation when
         // the user switches model profiles.
         public double CostInputPerMillion, CostOutputPerMillion, CostDailyLimit, CostTotalLimit;
-        public int SchemaVersion = 2;
+        public int SchemaVersion = 3;
+        // Legacy host-only approvals do not authorize a new sharing scope.
         public string LiveConsentHost = "";
+        public string LiveConsentScope = "";
         public List<ModelProfile> OtherProfiles = new List<ModelProfile>();
 
         public bool Ready() { return (Url ?? "").Length > 0 && (Model ?? "").Length > 0; }
         public bool EffectiveSecondLook() { return SecondLookEnabled && Ready(); }
         public bool GroundingReady() { return (GroundingUrl ?? "").Length > 0 && (GroundingModel ?? "").Length > 0; }
         public bool LiveReady() { return (LiveUrl ?? "").Length > 0 && (LiveModel ?? "").Length > 0; }
+
+        // Include the actual destination, transport, model and data being shared.
+        // Never store keys in the consent scope.
+        public string ConsentScopeFor(Uri endpoint, bool useWs)
+        {
+            return String.Join("\n", new[] { "v1", endpoint.AbsoluteUri,
+                LiveOpenAI ? "openai" : (useWs ? "dashscope-ws" : "dashscope-webrtc"),
+                LiveModel ?? "", LiveScreen ? "screen" : "audio-only",
+                StreamingAsr.Enabled(this) ? StreamingAsr.ModelFor(this) : "no-independent-asr" });
+        }
+
+        public bool SameLiveConsentConfiguration(Preferences other)
+        {
+            return other != null && LiveOpenAI == other.LiveOpenAI && LiveScreen == other.LiveScreen &&
+                IndependentAsr == other.IndependentAsr &&
+                String.Equals(LiveUrl, other.LiveUrl, StringComparison.Ordinal) &&
+                String.Equals(LiveModel, other.LiveModel, StringComparison.Ordinal) &&
+                String.Equals(LiveKey, other.LiveKey, StringComparison.Ordinal);
+        }
 
         public string EffectiveProfileName()
         {
@@ -145,6 +166,7 @@ namespace KoePilot.Windows
             DirectorUrl = (DirectorUrl ?? "").Trim(); DirectorModel = (DirectorModel ?? "").Trim(); DirectorKey = (DirectorKey ?? "").Trim();
             LiveUrl = (LiveUrl ?? "").Trim(); LiveModel = (LiveModel ?? "").Trim(); LiveKey = (LiveKey ?? "").Trim(); LiveVoice = (LiveVoice ?? "").Trim();
             LiveConsentHost = (LiveConsentHost ?? "").Trim();
+            LiveConsentScope = LiveConsentScope ?? "";
             CustomInstructions = (CustomInstructions ?? "").Trim();
             if (VoiceprintSensitivity < 0 || VoiceprintSensitivity > 1) VoiceprintSensitivity = 0;
             if (!Enum.IsDefined(typeof(ActionSpeed), ActionSpeed)) ActionSpeed = ActionSpeed.Balanced;
@@ -183,6 +205,7 @@ namespace KoePilot.Windows
                 clone.OtherProfiles.Add(currentSnap);
             }
             target.ApplyTo(clone);
+            clone.LiveConsentScope = "";
             clone.Validate();
             return clone;
         }
@@ -213,6 +236,7 @@ namespace KoePilot.Windows
             while (clone.OtherProfiles.Any(p => String.Equals(p.Name, candidate, StringComparison.OrdinalIgnoreCase)))
                 candidate = baseName + " " + (++n);
             clone.ProfileName = candidate;
+            clone.LiveConsentScope = "";
             return clone;
         }
 
@@ -305,11 +329,13 @@ namespace KoePilot.Windows
             {
                 var data = new JavaScriptSerializer().Deserialize<Preferences>(Encoding.UTF8.GetString(raw));
                 if (data == null) return new Preferences();
-                // Upgrade v0.2/v0.3 configs once so Live Realtime Skydive sees the screen by default.
-                if (data.SchemaVersion < 2)
+                // Preserve an existing sharing choice, but require fresh consent.
+                // In particular, never turn on screen sharing just by migrating settings.
+                if (data.SchemaVersion < 3)
                 {
-                    data.SchemaVersion = 2;
-                    data.LiveScreen = true;
+                    data.SchemaVersion = 3;
+                    data.LiveConsentHost = "";
+                    data.LiveConsentScope = "";
                 }
                 data.Validate();
                 return data;
