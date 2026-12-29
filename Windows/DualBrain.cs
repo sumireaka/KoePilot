@@ -40,7 +40,8 @@ namespace KoePilot.Windows
         public IList<string> StageReceipts { get { return stageEvidence.AsReadOnly(); } }
         public event Action<string> Progress;
 
-        public DualBrain(Preferences prefs) : this(prefs, 12000) { }
+        public DualBrain(Preferences prefs)
+            : this(prefs, prefs != null && prefs.DirectorThinking != ThinkingLevel.Off ? 20000 : 12000) { }
 
         internal DualBrain(Preferences prefs, int budgetMilliseconds)
         {
@@ -261,8 +262,27 @@ namespace KoePilot.Windows
                 try
                 {
                     string directorPrompt = Vision.EffectivePrompt(DirectorPrompt);
-                    string raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
-                        goal, history, directorPrompt, token, true, session).ConfigureAwait(false);
+                    ThinkingLevel level = cfg.DirectorThinking;
+                    int budget = OutputTokenBudget.Resolve(level != ThinkingLevel.Off, goal + "\n" + history, null);
+                    string raw = null;
+                    bool fallbackOff = false;
+                    try
+                    {
+                        raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
+                            goal, history, directorPrompt, token, level, session, null, null, null, budget,
+                            CoordinateSpace.Norm1000, null, true).ConfigureAwait(false);
+                    }
+                    catch (Vision.HttpRejectedException ex)
+                    {
+                        if (level == ThinkingLevel.Off || (ex.StatusCode != 400 && ex.StatusCode != 422)) throw;
+                        fallbackOff = true;
+                    }
+                    if (fallbackOff)
+                    {
+                        raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
+                            goal, history, directorPrompt, token, ThinkingLevel.Off, session, null, null, null,
+                            OutputTokenBudget.StandardFast, CoordinateSpace.Norm1000, null, true).ConfigureAwait(false);
+                    }
                     token.ThrowIfCancellationRequested();
                     var advice = Parse(raw);
                     if (session != null)

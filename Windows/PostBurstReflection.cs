@@ -131,8 +131,9 @@ namespace KoePilot.Windows
             if (prefs.CoordinateSpace == CoordinateSpace.ImagePixels && frame.Width > 0 && frame.Height > 0)
                 context += "\n【当前画面实际像素尺寸】" + frame.Width + "x" + frame.Height + "（x: 0.." + frame.Width + "，y: 0.." + frame.Height + "）";
 
-            // v0.6.2 on-demand effort=low reflection with single HTTP 400/422 .off fallback.
-            bool tryLowThink = preferLowThinking && !singleNetworkCall && Vision.SupportsReasoningEffort(model);
+            Uri endpointUri = Vision.Endpoint(endpoint);
+            bool tryLowThink = preferLowThinking && !singleNetworkCall && ThinkingPolicy.SupportsThinking(endpointUri, model);
+            bool allowRescue = !singleNetworkCall;
             int timeoutMs = singleNetworkCall ? 12000 : (tryLowThink ? 16000 : 12000);
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
@@ -146,7 +147,8 @@ namespace KoePilot.Windows
                         try
                         {
                             raw = await Vision.ChatAsync(endpoint, model, key, image, goal, context, prompt, timeout.Token,
-                                false, null, null, null, null, OutputTokenBudget.ThinkingDefault, "low").ConfigureAwait(false);
+                                ThinkingLevel.Low, null, null, null, null, OutputTokenBudget.ThinkingDefault,
+                                CoordinateSpace.Norm1000, null, allowRescue).ConfigureAwait(false);
                         }
                         catch (Vision.HttpRejectedException ex)
                         {
@@ -156,16 +158,18 @@ namespace KoePilot.Windows
                         if (fallbackOff)
                         {
                             raw = await Vision.ChatAsync(endpoint, model, key, image, goal, context, prompt, timeout.Token,
-                                true, null, null, null, null, OutputTokenBudget.StandardFast, null).ConfigureAwait(false);
+                                ThinkingLevel.Off, null, null, null, null, OutputTokenBudget.StandardFast,
+                                CoordinateSpace.Norm1000, null, allowRescue).ConfigureAwait(false);
                         }
                     }
                     else
                     {
                         raw = await Vision.ChatAsync(endpoint, model, key, image, goal, context, prompt, timeout.Token,
-                            true, null, null, null, null, OutputTokenBudget.StandardFast, null).ConfigureAwait(false);
+                            ThinkingLevel.Off, null, null, null, null, OutputTokenBudget.StandardFast,
+                            CoordinateSpace.Norm1000, null, allowRescue).ConfigureAwait(false);
                     }
                     timeout.Token.ThrowIfCancellationRequested();
-                    return Parse(Vision.Content(raw, tryLowThink), done, items);
+                    return Parse(Vision.Content(raw, true), done, items);
                 }
                 catch (OperationCanceledException)
                 {

@@ -207,7 +207,7 @@ namespace KoePilot.Windows
             try
             {
                 string raw = await Vision.ChatAsync(url, model, key, near.Jpeg, targetDesc, "", RefinePrompt,
-                    token, true, null, null, null, null, 96).ConfigureAwait(false);
+                    token, ThinkingLevel.Off, null, null, null, null, 96, CoordinateSpace.Norm1000, null, false).ConfigureAwait(false);
                 return ParseVote(raw, near);
             }
             catch (Exception) { return null; }
