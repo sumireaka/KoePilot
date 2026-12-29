@@ -13,12 +13,16 @@ namespace KoePilot.Windows
     {
         public readonly string Reason;
         public readonly int UsedBudget;
+        public readonly string ReasoningText;
+        public readonly string VisibleText;
 
-        internal OutputTruncatedException(string reason, int usedBudget)
+        internal OutputTruncatedException(string reason, int usedBudget, string reasoningText = "", string visibleText = "")
             : base("模型输出因长度上限被截断（" + usedBudget + " tokens），准备扩大预算重试。")
         {
             Reason = reason ?? "length";
             UsedBudget = usedBudget;
+            ReasoningText = reasoningText ?? "";
+            VisibleText = visibleText ?? "";
         }
     }
 

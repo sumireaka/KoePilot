@@ -596,6 +596,16 @@
                 </StackPanel>
               </Grid>
               <ComboBox x:Name="DirectorModelsList" Visibility="Collapsed" Margin="0,6,0,0" FontSize="12" MaxDropDownHeight="160" Template="{StaticResource WindowSelector}"/>
+              <DockPanel Margin="0,10,0,0">
+                <ComboBox x:Name="DirectorThinking" AutomationProperties.Name="慢脑思考深度" Width="216" Height="28" FontSize="12"
+                          DockPanel.Dock="Right" Template="{StaticResource WindowSelector}" SelectedIndex="2">
+                  <ComboBoxItem Content="关闭（最快）"/>
+                  <ComboBoxItem Content="低（轻量思考）"/>
+                  <ComboBoxItem Content="中（推荐）"/>
+                  <ComboBoxItem Content="高（深度规划）"/>
+                </ComboBox>
+                <TextBlock Text="慢脑思考深度" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+              </DockPanel>
               <Border Background="#DFE3EB" Height="1" Margin="0,14,0,10"/>
               <DockPanel>
                 <Button x:Name="CopyFastToGrounding" DockPanel.Dock="Right" Style="{StaticResource Bare}" Foreground="#165AC3" Content="复制快脑地址" Height="24" FontSize="11" Padding="4,0"/>

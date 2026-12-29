@@ -4852,6 +4852,7 @@ namespace KoePilot.Windows
                 Box("DirectorUrl").Text = source.DirectorUrl;
                 Box("DirectorModel").Text = source.DirectorModel;
                 Secret("DirectorKey").Password = source.DirectorKey;
+                Get<ComboBox>("DirectorThinking").SelectedIndex = (int)source.DirectorThinking;
                 Box("GroundingUrl").Text = source.GroundingUrl;
                 Box("GroundingModel").Text = source.GroundingModel;
                 Secret("GroundingKey").Password = source.GroundingKey;
@@ -4920,6 +4921,7 @@ namespace KoePilot.Windows
                 DirectorUrl = Box("DirectorUrl").Text.Trim(),
                 DirectorModel = Box("DirectorModel").Text.Trim(),
                 DirectorKey = Secret("DirectorKey").Password.Trim(),
+                DirectorThinking = (ThinkingLevel)Math.Max(0, Math.Min(3, Get<ComboBox>("DirectorThinking").SelectedIndex)),
                 LongTermMemoryEnabled = Get<CheckBox>("LongTermMemoryEnabled").IsChecked == true,
                 CustomInstructions = Box("CustomInstructions").Text.Trim(),
                 CostInputPerMillion = ParseMoneyInput(Box("CostInputRate").Text, "输入单价"),

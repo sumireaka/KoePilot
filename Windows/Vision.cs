@@ -271,13 +271,7 @@ namespace KoePilot.Windows
 
         internal static bool SupportsReasoningEffort(string rawModelId)
         {
-            string m = (rawModelId ?? "").Trim().ToLowerInvariant();
-            if (m.Length == 0) return false;
-            return m.StartsWith("qwen3", StringComparison.Ordinal) || m.Contains("qwen-vl") ||
-                m.StartsWith("gpt-5", StringComparison.Ordinal) || m.StartsWith("o3", StringComparison.Ordinal) ||
-                m.StartsWith("o4", StringComparison.Ordinal) || m.Contains("gemini-2.5") || m.Contains("gemini-3") ||
-                m.Contains("claude-sonnet-4") || m.Contains("claude-opus-4") || m.Contains("doubao-seed") ||
-                IsDeepSeekV4OrNewer(m) || m.Contains("kimi-k");
+            return ThinkingPolicy.SupportsThinking(null, rawModelId);
         }
 
         // v0.6.4 string-aware JSON comma sanitizer (repairs ,, ,} ,] {, [, outside quoted strings).
@@ -344,9 +338,10 @@ namespace KoePilot.Windows
             if (coordSpace == CoordinateSpace.ImagePixels && imageWidth > 0 && imageHeight > 0)
                 combinedContext += "\n【当前画面实际像素尺寸】" + imageWidth + "x" + imageHeight +
                     "（x: 0.." + imageWidth + "，y: 0.." + imageHeight + "）";
-            int budget = OutputTokenBudget.Resolve(!disableThinking, instruction + "\n" + combinedContext, maxTokensOverride);
+            ThinkingLevel thinking = disableThinking ? ThinkingLevel.Off : ThinkingLevel.Low;
+            int budget = OutputTokenBudget.Resolve(thinking != ThinkingLevel.Off, instruction + "\n" + combinedContext, maxTokensOverride);
             string raw = await ChatAsync(endpoint, model, apiKey, jpeg, instruction, combinedContext, prompt, token,
-                disableThinking, session, extraImages, batch, extraImageLabels, budget, null, coordSpace, previousImage).ConfigureAwait(false);
+                thinking, session, extraImages, batch, extraImageLabels, budget, coordSpace, previousImage, true).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             Decision decision = Parse(raw, guideOnly, batch != null, coordSpace, imageWidth, imageHeight);
             if (session != null)
@@ -359,15 +354,6 @@ namespace KoePilot.Windows
                 session.Commit(signature, commitUser, raw, "step");
             }
             return decision;
-        }
-
-        static bool SupportsEnableThinkingFlag(Uri url, string model)
-        {
-            if (url == null) return false;
-            string host = url.Host.ToLowerInvariant();
-            string m = (model ?? "").Trim().ToLowerInvariant();
-            return host.Contains("aliyuncs.com") || m.StartsWith("qwen3", StringComparison.Ordinal) ||
-                m.StartsWith("qwen-vl", StringComparison.Ordinal) || m.StartsWith("qwq", StringComparison.Ordinal);
         }
 
         // Standalone multi-image "look back" turn. Earlier frames are attached
@@ -384,7 +370,7 @@ namespace KoePilot.Windows
             if (coordSpace == CoordinateSpace.ImagePixels && imageWidth > 0 && imageHeight > 0)
                 ctx += "\n【当前画面实际像素尺寸】" + imageWidth + "x" + imageHeight + "（x: 0.." + imageWidth + "，y: 0.." + imageHeight + "）";
             string raw = await ChatAsync(endpoint, model, apiKey, currentJpeg, instruction, ctx, prompt,
-                token, true, null, historyImages, null, null, null, null, coordSpace, null).ConfigureAwait(false);
+                token, ThinkingLevel.Off, null, historyImages, null, null, null, coordSpace, null, true).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return Parse(raw, guideOnly, false, coordSpace, imageWidth, imageHeight);
         }
@@ -399,9 +385,10 @@ namespace KoePilot.Windows
         // Their response schemas are separate. Only Parse accepts desktop proposals.
         internal static async Task<string> ChatAsync(string endpoint, string model, string apiKey,
             byte[] jpeg, string instruction, string context, string prompt, CancellationToken token,
-            bool disableThinking = false, SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
-            string[] extraImageLabels = null, int? maxTokens = null, string reasoningEffort = null,
-            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null)
+            ThinkingLevel thinking = ThinkingLevel.Off, SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
+            string[] extraImageLabels = null, int? maxTokens = null,
+            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null,
+            bool allowThinkRescue = true)
         {
             token.ThrowIfCancellationRequested();
             Uri url = Endpoint(endpoint);
@@ -423,67 +410,84 @@ namespace KoePilot.Windows
             foreach (char c in key)
                 if (c < 33 || c > 126) throw new ArgumentException("API Key 格式有误，请检查空格和换行。");
 
-            bool sendNoThink = disableThinking && String.IsNullOrEmpty(reasoningEffort) && SupportsEnableThinkingFlag(url, model);
+            string cleanModel = model.Trim();
             bool sendJsonFormat = !LocalHost(url);
-            bool stream = StreamEnabled(url, model);
+            bool stream = StreamEnabled(url, cleanModel);
+            object[] baseMessages = BuildChatRequestMessages(url, cleanModel, jpeg, instruction, context, prompt,
+                session, earlierImages, extraImageLabels, coordSpace, previousImage);
             CostLedger.Current.CheckBudget();
-            return await SendChatOnceAsync(url, model.Trim(), key, jpeg, instruction, context, prompt, sendNoThink, sendJsonFormat, stream,
-                token, session, earlierImages, batch, extraImageLabels, maxTokens, reasoningEffort, coordSpace, previousImage).ConfigureAwait(false);
+            OutputTruncatedException truncated = null;
+            try
+            {
+                return await SendChatOnceAsync(url, cleanModel, key, baseMessages, thinking, sendJsonFormat, stream,
+                    token, batch, maxTokens, true, false).ConfigureAwait(false);
+            }
+            catch (OutputTruncatedException tex)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!allowThinkRescue || (batch != null && batch.Started) || String.IsNullOrWhiteSpace(tex.ReasoningText))
+                    throw;
+                truncated = tex;
+            }
+            CostLedger.Current.CheckBudget();
+            object[] rescueMessages = ThinkingPolicy.BuildThinkRescueMessages(baseMessages, truncated.ReasoningText);
+            int rescueBudget = OutputTokenBudget.ResolveThinkRescue(instruction + "\n" + (context ?? ""));
+            return await SendChatOnceAsync(url, cleanModel, key, rescueMessages, ThinkingLevel.Off, sendJsonFormat, false,
+                token, null, rescueBudget, true, false).ConfigureAwait(false);
         }
 
-        static async Task<string> SendChatOnceAsync(Uri url, string model, string key, byte[] jpeg,
-            string instruction, string context, string prompt, bool sendNoThink, bool sendJsonFormat, bool stream, CancellationToken token,
-            SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
-            string[] extraImageLabels = null, int? maxTokens = null, string reasoningEffort = null,
-            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null)
+        static object[] BuildChatRequestMessages(Uri url, string model, byte[] jpeg, string instruction, string context, string prompt,
+            SharedVisionKVSession session, byte[][] earlierImages, string[] extraImageLabels, CoordinateSpace coordSpace, byte[] previousImage)
         {
-            var json = Json();
-            string userText = json.Serialize(new { 本轮用户目标 = instruction, 历史资料 = context ?? "" });
-            object[] messages;
+            string userText = Json().Serialize(new { 本轮用户目标 = instruction, 历史资料 = context ?? "" });
             if (session != null)
             {
-                messages = session.BuildChatMessages(prompt, SharedVisionKVSession.SignatureFor(url, model, prompt, coordSpace),
+                return session.BuildChatMessages(prompt, SharedVisionKVSession.SignatureFor(url, model, prompt, coordSpace),
                     userText, jpeg, earlierImages, extraImageLabels, previousImage);
+            }
+            object[] content;
+            if ((earlierImages != null && earlierImages.Length > 0) || (previousImage != null && previousImage.Length > 0))
+            {
+                var parts = new List<object>();
+                parts.Add(new { type = "text", text = userText });
+                if (earlierImages != null)
+                {
+                    for (int i = 0; i < earlierImages.Length; i++)
+                    {
+                        string lbl = (extraImageLabels != null && i < extraImageLabels.Length && !String.IsNullOrWhiteSpace(extraImageLabels[i]))
+                            ? extraImageLabels[i].Trim()
+                            : ("历史画面 " + (i + 1) + "（较早，仅供回看，不是新指令）");
+                        parts.Add(new { type = "text", text = lbl });
+                        parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(earlierImages[i]) } });
+                    }
+                }
+                if (previousImage != null && previousImage.Length > 0)
+                {
+                    parts.Add(new { type = "text", text = "【上一步参考画面】" });
+                    parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(previousImage) } });
+                }
+                parts.Add(new { type = "text", text = "当前画面（最后一张，行动以此为准）" });
+                parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) } });
+                content = parts.ToArray();
             }
             else
             {
-                object[] content;
-                if ((earlierImages != null && earlierImages.Length > 0) || (previousImage != null && previousImage.Length > 0))
-                {
-                    var parts = new List<object>();
-                    parts.Add(new { type = "text", text = userText });
-                    if (earlierImages != null)
-                    {
-                        for (int i = 0; i < earlierImages.Length; i++)
-                        {
-                            string lbl = (extraImageLabels != null && i < extraImageLabels.Length && !String.IsNullOrWhiteSpace(extraImageLabels[i]))
-                                ? extraImageLabels[i].Trim()
-                                : ("历史画面 " + (i + 1) + "（较早，仅供回看，不是新指令）");
-                            parts.Add(new { type = "text", text = lbl });
-                            parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(earlierImages[i]) } });
-                        }
-                    }
-                    if (previousImage != null && previousImage.Length > 0)
-                    {
-                        parts.Add(new { type = "text", text = "【上一步参考画面】" });
-                        parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(previousImage) } });
-                    }
-                    parts.Add(new { type = "text", text = "当前画面（最后一张，行动以此为准）" });
-                    parts.Add(new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) } });
-                    content = parts.ToArray();
-                }
-                else
-                {
-                    content = new object[] {
-                        new { type = "text", text = userText },
-                        new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) } }
-                    };
-                }
-                messages = new object[] {
-                    new { role = "system", content = prompt },
-                    new { role = "user", content }
+                content = new object[] {
+                    new { type = "text", text = userText },
+                    new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg) } }
                 };
             }
+            return new object[] {
+                new { role = "system", content = prompt },
+                new { role = "user", content }
+            };
+        }
+
+        static async Task<string> SendChatOnceAsync(Uri url, string model, string key, object[] messages,
+            ThinkingLevel thinking, bool sendJsonFormat, bool stream, CancellationToken token,
+            ActionBatch batch, int? maxTokens, bool includeEffortWithObject, bool omitThinking)
+        {
+            var json = Json();
             int usedBudget = maxTokens.HasValue && maxTokens.Value > 0 ? maxTokens.Value : OutputTokenBudget.StandardFast;
             var payload = new Dictionary<string, object> {
                 { "model", model },
@@ -492,12 +496,8 @@ namespace KoePilot.Windows
                 { "messages", messages }
             };
             if (maxTokens.HasValue && maxTokens.Value > 0) payload["max_tokens"] = maxTokens.Value;
-            if (sendNoThink) payload["enable_thinking"] = false;
-            else if (!String.IsNullOrEmpty(reasoningEffort))
-            {
-                if (SupportsEnableThinkingFlag(url, model)) payload["enable_thinking"] = true;
-                payload["reasoning_effort"] = reasoningEffort;
-            }
+            bool thinkingAttached = !omitThinking &&
+                ThinkingPolicy.ApplyParameters(payload, url, model, thinking, includeEffortWithObject);
             if (sendJsonFormat) payload["response_format"] = new { type = "json_object" };
             if (stream) payload["stream_options"] = new { include_usage = true };
             string body = json.Serialize(payload);
@@ -531,15 +531,40 @@ namespace KoePilot.Windows
                                     }
                                     limited = new RateLimitedException(retryAfter);
                                 }
-                                if (limited == null && !String.IsNullOrEmpty(reasoningEffort) && (code == 400 || code == 422))
+                                if (limited == null && thinking != ThinkingLevel.Off && thinkingAttached && (code == 400 || code == 422))
                                 {
+                                    ThinkingParameterStyle style = ThinkingPolicy.InferStyle(url, model);
+                                    if (style == ThinkingParameterStyle.ThinkingObject && includeEffortWithObject)
+                                    {
+                                        response.Dispose();
+                                        return await SendChatOnceAsync(url, model, key, messages, thinking, sendJsonFormat, stream,
+                                            token, batch, maxTokens, false, false).ConfigureAwait(false);
+                                    }
+                                    if (sendJsonFormat)
+                                    {
+                                        response.Dispose();
+                                        return await SendChatOnceAsync(url, model, key, messages, thinking, false, stream,
+                                            token, batch, maxTokens, includeEffortWithObject, false).ConfigureAwait(false);
+                                    }
+                                    if (stream && style != ThinkingParameterStyle.EnableThinking)
+                                    {
+                                        response.Dispose();
+                                        return await SendChatOnceAsync(url, model, key, messages, thinking, false, false,
+                                            token, batch, maxTokens, includeEffortWithObject, false).ConfigureAwait(false);
+                                    }
                                     throw new HttpRejectedException(code, ServiceError(code).Message);
                                 }
                                 if (limited == null && (stream || sendJsonFormat) && (code == 400 || code == 422))
                                 {
                                     response.Dispose();
-                                    return await SendChatOnceAsync(url, model, key, jpeg, instruction, context, prompt, sendNoThink, false, false,
-                                        token, session, earlierImages, batch, extraImageLabels, maxTokens, reasoningEffort, coordSpace, previousImage).ConfigureAwait(false);
+                                    return await SendChatOnceAsync(url, model, key, messages, thinking, false, false,
+                                        token, batch, maxTokens, includeEffortWithObject, omitThinking).ConfigureAwait(false);
+                                }
+                                if (limited == null && thinking == ThinkingLevel.Off && thinkingAttached && !omitThinking && (code == 400 || code == 422))
+                                {
+                                    response.Dispose();
+                                    return await SendChatOnceAsync(url, model, key, messages, thinking, false, false,
+                                        token, batch, maxTokens, includeEffortWithObject, true).ConfigureAwait(false);
                                 }
                                 if (limited == null) throw ServiceError(code);
                             }
@@ -547,6 +572,7 @@ namespace KoePilot.Windows
                             {
                                 string reply = await ReadChatBody(response, token, batch, usedBudget).ConfigureAwait(false);
                                 CostLedger.Current.RecordResponse(url, model, reply);
+                                CheckNonStreamTruncation(reply, usedBudget);
                                 return reply;
                             }
                         }
@@ -721,28 +747,12 @@ namespace KoePilot.Windows
             return n;
         }
 
-        internal static string Content(string response, bool allowReasoning)
+        static string ExtractRawMessageContent(Dictionary<string, object> reply)
         {
-            object[] choices = Required<object[]>(ReadObject(response), "choices");
-            if (choices.Length != 1 || !(choices[0] is Dictionary<string, object>)) throw Invalid();
-            var choice = (Dictionary<string, object>)choices[0];
-            object stop;
-            if (choice.TryGetValue("finish_reason",out stop) && stop!=null)
-            {
-                if (Object.Equals(stop, "length") || Object.Equals(stop, "max_output_tokens"))
-                    throw new OutputTruncatedException(Convert.ToString(stop), OutputTokenBudget.StandardFast);
-                if (!Object.Equals(stop,"stop")) throw Invalid();
-            }
-            var reply = Required<Dictionary<string, object>>(choice, "message");
-            if ((reply.ContainsKey("refusal") && reply["refusal"]!=null) || (reply.ContainsKey("tool_calls") && reply["tool_calls"]!=null)) throw Invalid();
             object rawContent;
-            if (!reply.TryGetValue("content", out rawContent) || rawContent == null) throw Invalid();
-            string content;
-            if (rawContent is string)
-            {
-                content = ((string)rawContent).Trim();
-            }
-            else if (rawContent is object[])
+            if (reply == null || !reply.TryGetValue("content", out rawContent) || rawContent == null) return "";
+            if (rawContent is string) return (string)rawContent;
+            if (rawContent is object[])
             {
                 var sb = new StringBuilder();
                 foreach (var part in (object[])rawContent)
@@ -752,14 +762,92 @@ namespace KoePilot.Windows
                     if (pmap != null && pmap.TryGetValue("text", out txt) && txt is string)
                         sb.Append((string)txt);
                 }
-                content = sb.ToString().Trim();
+                return sb.ToString();
             }
-            else throw Invalid();
+            return null;
+        }
+
+        static void SplitMessageReasoningAndVisible(Dictionary<string, object> reply, out string reasoning, out string visible)
+        {
+            var splitter = new ThinkStreamSplitter();
+            if (reply != null)
+            {
+                foreach (string rKey in new[] { "reasoning_content", "reasoning", "reasoning_text" })
+                {
+                    object rVal;
+                    if (reply.TryGetValue(rKey, out rVal) && rVal is string)
+                        splitter.AppendReasoning((string)rVal);
+                }
+                string rawText = ExtractRawMessageContent(reply);
+                if (!String.IsNullOrEmpty(rawText)) splitter.FeedContent(rawText);
+            }
+            splitter.Finish();
+            reasoning = splitter.ReasoningText;
+            visible = splitter.VisibleText;
+        }
+
+        static void CheckNonStreamTruncation(string response, int usedBudget)
+        {
+            Dictionary<string, object> root;
+            try { root = ReadObject(response); }
+            catch (InvalidOperationException) { return; }
+            object choicesObj;
+            if (!root.TryGetValue("choices", out choicesObj) || !(choicesObj is object[])) return;
+            var choices = (object[])choicesObj;
+            if (choices.Length != 1 || !(choices[0] is Dictionary<string, object>)) return;
+            var choice = (Dictionary<string, object>)choices[0];
+            object msgObj;
+            var reply = choice.TryGetValue("message", out msgObj) ? msgObj as Dictionary<string, object> : null;
+            string reasoning, visible;
+            SplitMessageReasoningAndVisible(reply, out reasoning, out visible);
+
+            object stop;
+            string finishReason = choice.TryGetValue("finish_reason", out stop) && stop != null ? Convert.ToString(stop) : "";
+            if (finishReason == "length" || finishReason == "max_output_tokens")
+                throw new OutputTruncatedException(finishReason, usedBudget, reasoning, visible);
+            if ((finishReason == "" || finishReason == "stop") && visible.Trim().Length == 0 && reasoning.Trim().Length > 0)
+                throw new OutputTruncatedException("empty_after_reasoning", usedBudget, reasoning, "");
+        }
+
+        internal static string Content(string response, bool allowReasoning)
+        {
+            object[] choices = Required<object[]>(ReadObject(response), "choices");
+            if (choices.Length != 1 || !(choices[0] is Dictionary<string, object>)) throw Invalid();
+            var choice = (Dictionary<string, object>)choices[0];
+            var reply = Required<Dictionary<string, object>>(choice, "message");
+            object stop;
+            if (choice.TryGetValue("finish_reason",out stop) && stop!=null)
+            {
+                if (Object.Equals(stop, "length") || Object.Equals(stop, "max_output_tokens"))
+                {
+                    string reasoning, visible;
+                    SplitMessageReasoningAndVisible(reply, out reasoning, out visible);
+                    throw new OutputTruncatedException(Convert.ToString(stop), OutputTokenBudget.StandardFast, reasoning, visible);
+                }
+                if (!Object.Equals(stop,"stop")) throw Invalid();
+            }
+            if ((reply.ContainsKey("refusal") && reply["refusal"]!=null) || (reply.ContainsKey("tool_calls") && reply["tool_calls"]!=null)) throw Invalid();
+            string rawText = ExtractRawMessageContent(reply);
+            if (rawText == null) throw Invalid();
+            string content = rawText.Trim();
+            if (content.Length == 0)
+            {
+                string reasoning, visible;
+                SplitMessageReasoningAndVisible(reply, out reasoning, out visible);
+                if (reasoning.Trim().Length > 0)
+                    throw new OutputTruncatedException("empty_after_reasoning", OutputTokenBudget.StandardFast, reasoning, "");
+                throw Invalid();
+            }
 
             if (allowReasoning && content.StartsWith("<think>", StringComparison.OrdinalIgnoreCase))
             {
                 int end = content.IndexOf("</think>", StringComparison.OrdinalIgnoreCase);
-                if (end < 0) throw Invalid();
+                if (end < 0)
+                {
+                    string reasoning, visible;
+                    SplitMessageReasoningAndVisible(reply, out reasoning, out visible);
+                    throw new OutputTruncatedException("empty_after_reasoning", OutputTokenBudget.StandardFast, reasoning, "");
+                }
                 content = content.Substring(end + 8).Trim();
             }
             if (content.Length > 16384) throw Invalid();
