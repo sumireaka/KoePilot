@@ -255,31 +255,37 @@ namespace KoePilot.Windows
             return shortcut != null && shortcut.Name.Equals(query, StringComparison.OrdinalIgnoreCase) ? query : null;
         }
 
-        void OpenLocal(string request,string name)
+        void OpenLocal(string request,string name,bool fromEarlyClause=false)
         {
             if (stage==Stage.AutoRun) StopAutoTask("");
-            routed=protectResult=heardFinal=true;
+            if (!fromEarlyClause) { routed=protectResult=heardFinal=true; }
+            else { protectResult=true; }
             editOffered=refused=false;
             goal=request;
             currentJobId=Guid.NewGuid();
+            Guid jobId = currentJobId;
+            if (fromEarlyClause) earlyClauseJobId = jobId;
             taskState.Begin(currentJobId,request,request,"桌面");
             completionTracker.Reset();
             autoPaused=false;
             stepLabel="正在打开 "+name;
             bubbleText=brainPlanLine=routeStatus="";
             bubbleIsError=false;
+            ResetRunMetrics();
             Render(Stage.AutoRun);
             Run(async token=>{
-                if (!keys.Escape(true)) throw new InvalidOperationException("无法注册 Esc 急停。");
+                if (ArmHardwareTakeover && !keys.Escape(true)) throw new InvalidOperationException("无法注册 Esc 急停。");
                 var decision=new Decision {Message="打开指定应用",Action=new AgentAction {Kind="open_app",Text=name}};
                 var reason=Policy.BlockReason(request,"",decision,false);
                 if (reason!=null) throw new InvalidOperationException(reason);
                 var sw=Stopwatch.StartNew();
+                if (liveTelemetry != null) liveTelemetry.MarkFirstAction(fromEarlyClause ? "early_local_open" : "local_open");
                 await Task.Run(()=>{ token.ThrowIfCancellationRequested(); LocalOpen(name); },token);
                 token.ThrowIfCancellationRequested();
-                timeline.Record("live.route","local_open",null,sw.ElapsedMilliseconds);
+                timeline.Record("live.route",fromEarlyClause?"early_local_open":"local_open",null,sw.ElapsedMilliseconds);
                 RememberRequest(request);
                 FinishAutoTask(RunOutcomeState.Completed,"已发出打开「"+name+"」的请求。",false);
+                ContinueAfterEarlyLocal(jobId);
             });
         }
 
@@ -341,7 +347,7 @@ namespace KoePilot.Windows
         {
             internal readonly CancellationToken Job;
             CancellationTokenSource work;
-            internal bool Dispatching, RetiredBatch;
+            internal bool Dispatching, RetiredBatch, TakeoverPaused;
             internal CancellationToken Token { get { return work.Token; } }
 
             internal LivePlan(CancellationToken job)
@@ -356,6 +362,7 @@ namespace KoePilot.Windows
                 work.Dispose();
                 work = CancellationTokenSource.CreateLinkedTokenSource(Job);
                 RetiredBatch = retiredBatch;
+                TakeoverPaused = false;
             }
             public void Dispose() { work.Dispose(); }
         }
@@ -375,6 +382,9 @@ namespace KoePilot.Windows
         void ResetVoiceTurn(bool awaiting)
         {
             turnSerial++;
+            earlyClause.Reset(turnSerial);
+            pendingAfterEarlyLocal = null;
+            earlyLeadContext = "";
             previewButton=null;
             awaitingInterpretation=pttTurn=earlyIntent=false;
             routed=refused=heardFinal=protectResult=editOffered=false;
@@ -392,6 +402,7 @@ namespace KoePilot.Windows
         void AbortVoiceInput()
         {
             if (live==null) return;
+            CancelEarlyClause("abort");
             live.AbandonInput();
             if (directWork!=null) directWork.Cancel();
             ResetVoiceTurn(false);
@@ -724,7 +735,7 @@ namespace KoePilot.Windows
             if (IsResumeCommand(text))
             {
                 routed=true;
-                if (stage==Stage.AutoRun) { autoPaused=false; RefreshHudUi(); return; }
+                if (stage==Stage.AutoRun) { ResumeAutoFromPause(); return; }
                 var cp=taskState.GetResumeTarget();
                 if (cp!=null && prefs.Ready()) { LaunchAutoGoal(cp.Goal,true,false); return; }
                 RouteHint("没有能继续的任务。请告诉我下一步要做什么。","nothing_to_resume",true);
@@ -822,24 +833,30 @@ namespace KoePilot.Windows
                     if (classified && stage != Stage.AutoRun)
                     {
                         routed=true;
+                        string earlyHint = earlyLeadContext;
+                        earlyLeadContext = "";
                         timeline.Record("live.route","semantic_early");
-                        LaunchAutoGoal(text,false,false);
+                        LaunchAutoGoal(text,false,false,String.IsNullOrEmpty(earlyHint)?null:earlyHint);
                         return;
                     }
-                    voicePrompt = text;
+                    voicePrompt = (String.IsNullOrEmpty(earlyLeadContext) ? "" : ("（" + earlyLeadContext + "）")) + text;
                     awaitingInterpretation=true;
-                    routeStatus = hasWake ? "正在理解指令…" : "对话中 · 等待语义工具判断";
+                    routeStatus = !String.IsNullOrEmpty(earlyLeadContext) ? "前置动作已完成 · 等待后续处理"
+                        : (hasWake ? "正在理解指令…" : "对话中 · 等待语义工具判断");
+                    earlyLeadContext = "";
                     timeline.Record("live.route","waiting_for_intent");
                     RefreshHudUi();
                     AwaitIntent(turnSerial, hasWake);
                     return;
                 }
                 refused=true;
-                voicePrompt = workingMemory.HasActiveTopic() && text.IndexOf(workingMemory.ActiveTopic, StringComparison.OrdinalIgnoreCase) < 0
+                string prefixNote = String.IsNullOrEmpty(earlyLeadContext) ? "" : ("（" + earlyLeadContext + "）");
+                voicePrompt = prefixNote + (workingMemory.HasActiveTopic() && text.IndexOf(workingMemory.ActiveTopic, StringComparison.OrdinalIgnoreCase) < 0
                     ? "（当前屏幕上下文主题：" + workingMemory.ActiveTopic + "）" + text
-                    : text;
+                    : text);
                 timeline.Record("live.route","conversation");
-                routeStatus="对话中 · 未执行桌面操作";
+                routeStatus = String.IsNullOrEmpty(earlyLeadContext) ? "对话中 · 未执行桌面操作" : "前置动作已完成 · 继续响应后续指令";
+                earlyLeadContext = "";
                 RefreshHudUi();
                 return;
             }
@@ -847,12 +864,14 @@ namespace KoePilot.Windows
             {
                 if (!observe && QuickButton.IsMedia(text))
                 {
+                    earlyLeadContext = "";
                     StartLocalMediaButton(text);
                     return;
                 }
                 refused=observe;
                 routeStatus=observe?"请配置视觉模型后再看屏":"等待实时模型处理 · 可在设置中添加视觉模型";
-                voicePrompt = text;
+                voicePrompt = (String.IsNullOrEmpty(earlyLeadContext) ? "" : ("（" + earlyLeadContext + "）")) + text;
+                earlyLeadContext = "";
                 timeline.Record("live.route","live_only");
                 RefreshHudUi();
                 return;
@@ -864,19 +883,27 @@ namespace KoePilot.Windows
                 ? InPageSearchGuidance + "\n用户刚补充了要在当前搜索框输入的关键词「" + cleanTerm + "」，请直接定位画面中的搜索框，清空旧内容并输入「" + cleanTerm + "」按回车搜索。"
                 : (follow && HasContext() ? "用户在同一窗口补充上一条请求。上一条仅作指代参考，不得重做：" + lastDesktopRequest
                     : (SkydiveVoice.IsInPageSearchRequest(text) ? InPageSearchGuidance : null));
+            if (!String.IsNullOrEmpty(earlyLeadContext))
+            {
+                hint = String.IsNullOrEmpty(hint) ? earlyLeadContext : (earlyLeadContext + "\n" + hint);
+                earlyLeadContext = "";
+            }
             if (stage==Stage.AutoRun) StopAutoTask("");
             timeline.Record("live.route",observe?"observe":(follow||searchFollowUp)?"follow_up":"vision");
             LaunchAutoGoal(effectiveText,false,follow || searchFollowUp,hint,observe);
         }
 
-        void StartPlayback(string text,PlaybackCommand cmd)
+        void StartPlayback(string text,PlaybackCommand cmd,bool fromEarlyClause=false)
         {
             if (stage==Stage.AutoRun) StopAutoTask("");
-            routed=protectResult=heardFinal=true;
+            if (!fromEarlyClause) { routed=protectResult=heardFinal=true; }
+            else { protectResult=true; }
             editOffered=refused=false;
             routeStatus="";
             latestSpokenGoal=text;
             currentJobId=Guid.NewGuid();
+            Guid jobId = currentJobId;
+            if (fromEarlyClause) earlyClauseJobId = jobId;
             goal=text;
             taskState.Begin(currentJobId,text,text,"播放器");
             completionTracker.Reset();
@@ -885,10 +912,11 @@ namespace KoePilot.Windows
             bubbleText="正在核对播放器和进度…";
             bubbleIsError=false;
             brainPlanLine="";
+            ResetRunMetrics();
             Render(Stage.AutoRun);
             var timer=Stopwatch.StartNew();
             Run(async token => {
-                if (!keys.Escape(true)) throw new InvalidOperationException("无法注册 Esc 急停。");
+                if (ArmHardwareTakeover && !keys.Escape(true)) throw new InvalidOperationException("无法注册 Esc 急停。");
                 if (Desktop.IsOwnWindow(Desktop.Foreground()))
                 {
                     Desktop.RestoreExternalFocus(lastExternalWindow);
@@ -896,6 +924,7 @@ namespace KoePilot.Windows
                 }
                 var active=Desktop.Foreground();
                 var target=Target.Available().FirstOrDefault(t=>t.Handle==active);
+                if (liveTelemetry != null) liveTelemetry.MarkFirstAction(fromEarlyClause ? "early_playback" : "playback");
                 var result=await ControlPlayer(target,cmd,token);
                 token.ThrowIfCancellationRequested();
                 timeline.Record("playback.result",result.Confirmed?"verified":result.Sent?"sent":"unsupported",
@@ -904,6 +933,7 @@ namespace KoePilot.Windows
                 RememberRequest(text);
                 FinishAutoTask(result.Confirmed?RunOutcomeState.Completed:result.Sent?RunOutcomeState.Question:RunOutcomeState.Failed,
                     result.Message,false);
+                ContinueAfterEarlyLocal(jobId);
             });
         }
 

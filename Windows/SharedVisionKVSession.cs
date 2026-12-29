@@ -202,6 +202,15 @@ namespace KoePilot.Windows
             }
         }
 
+        internal bool RecordLosslessInterrupt(string note)
+        {
+            lock (gate)
+            {
+                if (String.IsNullOrEmpty(signature)) return false;
+                return RecordLosslessInterrupt(note, signature);
+            }
+        }
+
         // Keep strict user/assistant alternation if a job is interrupted before
         // the model answered, without discarding the already-dispatched history.
         internal bool RecordLosslessInterrupt(string note, string sig)

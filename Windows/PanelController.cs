@@ -61,6 +61,10 @@ namespace KoePilot.Windows
         readonly RecentScrollMemory recentScrollMemory = new RecentScrollMemory();
         readonly LiveDispatchGate dispatchGate = new LiveDispatchGate();
         readonly TranscriptCursor transcriptCursor = new TranscriptCursor();
+        readonly EarlyClauseCoordinator earlyClause = new EarlyClauseCoordinator();
+        Guid earlyClauseJobId;
+        string earlyLeadContext = "";
+        Action pendingAfterEarlyLocal;
         PointerMarkerState pointerMarker;
         TextInputLicense textInputLicense;
         R2DraftState r2DraftState;
@@ -112,19 +116,26 @@ namespace KoePilot.Windows
             }
         }
         bool launcherOpen, userMovedCapsule, bubbleIsError;
+        bool takeoverPaused;
+        TakeoverSource takeoverSource;
+        Desktop.ActionFrames activeActionFrames;
         bool externalMediaActive, speakerListenActive, micSilent, speakerEscape;
         string micHealth = "";
         bool systemEventsHooked;
         CancellationTokenSource speakerListenCts;
         ManualResetEvent speakerStopSignal;
-        int step, voiceEpoch, mediaSampleBusy, lastSpeakerRejectTick;
+        int step, voiceEpoch, mediaSampleBusy, mediaShieldEpoch, lastSpeakerRejectTick;
         long speechStartedMs;
         Guid currentJobId;
+        Stopwatch runTimer;
+        int runModelCalls, runReusedFrames, runUiaFastPaths, runTakeoverPauses;
+        string runFailCategory = "";
 
         internal Func<Preferences, ILiveSession> LiveFactory;
         internal Func<int, CancellationToken, IntPtr, string, DesktopFrame> CaptureTask = Desktop.CaptureScreen;
         internal Action<DesktopFrame, AgentAction, CancellationToken, IntPtr> DispatchTask = Desktop.ExecuteAuto;
         internal Func<int,CancellationToken,IntPtr,DesktopFrame> CaptureLive = Desktop.CaptureScreenForLive;
+        internal bool ArmHardwareTakeover = true;
         internal Func<string, string, bool> ConfirmDialog;
         internal Func<bool> ExternalMediaProbe;
         internal Func<ManualResetEvent, CancellationToken, Task<string>> SpeakerTranscriber;
@@ -159,6 +170,7 @@ namespace KoePilot.Windows
                 return audioGuard.IsExternalMediaPlaying;
             };
             SpeakerTranscriber = CaptureAndTranscribeSpeakerAsync;
+            InputHook.TakeoverTriggered += OnHardwareTakeover;
 
             LiveFactory = p => {
                 string appHint = AppCatalog.SummaryForPrompt();
@@ -478,7 +490,7 @@ namespace KoePilot.Windows
             Desktop.ReleaseHeldMouseByVoice();
             CancelListenSpeaker();
             if (directWork != null) { try { directWork.Cancel(); } catch (Exception) { } }
-            if (stage == Stage.AutoRun) StopAutoTask("系统锁定或休眠，已停止当前任务。");
+            if (stage == Stage.AutoRun) StopAutoTask("系统锁定或休眠，已停止当前任务。", "system_lock");
             EndLive("", false);
             if (stage == Stage.Settings) CloseSettings();
             ClearAnnotation();
@@ -576,7 +588,7 @@ namespace KoePilot.Windows
             if (stage == Stage.Settings) { CloseSettings(); return; }
             if (launcherOpen) { CloseLauncher(); return; }
             AbortVoiceInput();
-            if (stage == Stage.AutoRun) { StopAutoTask("已按 Esc 急停。"); return; }
+            if (stage == Stage.AutoRun) { StopAutoTask("已按 Esc 急停。", "esc"); return; }
             if (LiveConnected && live.Phase == LivePhase.Speaking) { live.Interrupt(); return; }
             if (LiveActive) { EndLive("已挂断实时通话。", false); return; }
             HidePanel();
@@ -643,7 +655,7 @@ namespace KoePilot.Windows
             }
             if (IsResumeCommand(cleaned))
             {
-                if (stage == Stage.AutoRun) { autoPaused = false; RefreshHudUi(); return; }
+                if (stage == Stage.AutoRun) { ResumeAutoFromPause(); return; }
                 var cp = taskState.GetResumeTarget();
                 if (cp != null && prefs.Ready()) { LaunchAutoGoal(cp.Goal, true, false); return; }
                 ShowBubble("当前没有可继续的暂停任务。", true);
@@ -779,8 +791,32 @@ namespace KoePilot.Windows
             View.Hide();
         }
 
-        void StopAutoTask(string message)
+        void ResetRunMetrics()
         {
+            runTimer = Stopwatch.StartNew();
+            runModelCalls = runReusedFrames = runUiaFastPaths = runTakeoverPauses = 0;
+            runFailCategory = "";
+        }
+
+        static string CategorizeRunOutcome(RunOutcomeState state, string explicitCategory, string message)
+        {
+            if (state == RunOutcomeState.Completed) return "completed";
+            if (!String.IsNullOrEmpty(explicitCategory)) return explicitCategory;
+            string m = message ?? "";
+            if (m.Contains("Esc") || m.Contains("用户停止") || m.Contains("已停止")) return "user_stop";
+            if (m.Contains("锁定") || m.Contains("休眠")) return "system_guard";
+            if (m.Contains("步") && m.Contains("达到")) return "budget_exhausted";
+            if (m.Contains("未核实新进展") || m.Contains("多次点击同一位置")) return "stalled";
+            if (m.Contains("受保护") || m.Contains("敏感") || m.Contains("密码") || m.Contains("拦截")) return "policy_blocked";
+            if (m.Contains("窗口") && m.Contains("切换")) return "focus_changed";
+            if (m.Contains("超时")) return "timeout";
+            return state == RunOutcomeState.Question ? "awaiting_user" : state == RunOutcomeState.Stopped ? "stopped" : "error";
+        }
+
+        void StopAutoTask(string message, string stopSource = "")
+        {
+            if (stage == Stage.AutoRun && liveTelemetry != null && !String.IsNullOrEmpty(stopSource))
+                liveTelemetry.MarkControlStop("stop_requested", stopSource);
             Desktop.ArmTakeover(false);
             if (PointerLease.Current.IsParked) Desktop.RestoreBorrowedPointer();
             if (LiveConnected && live.Phase == LivePhase.Speaking) live.Interrupt();
@@ -788,10 +824,19 @@ namespace KoePilot.Windows
             {
                 autoPaused = false;
                 if (!String.IsNullOrEmpty(message)) RecordRunHistory(RunOutcomeState.Stopped, message);
+                long? elapsed = runTimer != null ? (long?)runTimer.ElapsedMilliseconds : null;
+                timeline.Record("agent.finish", RunOutcomeState.Stopped.ToString(), new Dictionary<string, string> {
+                    { "steps", step.ToString() }, { "effects", completionTracker.Effects.ToString() },
+                    { "model_calls", runModelCalls.ToString() }, { "reused_frames", runReusedFrames.ToString() },
+                    { "uia_fastpath", runUiaFastPaths.ToString() }, { "takeover_pauses", runTakeoverPauses.ToString() },
+                    { "fail_reason", CategorizeRunOutcome(RunOutcomeState.Stopped, stopSource, message) }
+                }, elapsed);
                 taskState.Finish(currentJobId, RunOutcomeState.Stopped, "用户停止", step);
                 workingMemory.RecordTurn(goal, frame == null ? "桌面" : frame.Title, history, RunOutcomeState.Stopped, "用户停止", completionTracker.InAppEffects);
             }
             CancelPending();
+            if (liveTelemetry != null && !String.IsNullOrEmpty(stopSource))
+                liveTelemetry.MarkControlStop("input_stopped", stopSource);
             DisposeBrain();
             history.Clear();
             taskNotes.Clear();
@@ -802,6 +847,8 @@ namespace KoePilot.Windows
             goal = "";
             queuedSteerGoal = null;
             autoPaused = false;
+            takeoverPaused = false;
+            takeoverSource = TakeoverSource.None;
             frame = null;
             step = 0;
             stepLabel = "";
@@ -815,11 +862,16 @@ namespace KoePilot.Windows
             var old = pending;
             pending = null;
             if (old != null) old.Cancel();
-            ClearAnnotation();
+            DisposeAnnotation();
             ClearSummaryCard();
         }
 
         void ClearAnnotation()
+        {
+            if (annotation != null && !annotation.IsDisposed) annotation.Hide();
+        }
+
+        void DisposeAnnotation()
         {
             if (annotation != null) { annotation.Dispose(); annotation = null; }
         }
@@ -892,7 +944,7 @@ namespace KoePilot.Windows
             Visible("SettingsRoot", settings);
             SetNoActivate(!settings && !launcherOpen);
 
-            if (keys != null) keys.Escape(busy || speakerListenActive);
+            if (keys != null) keys.Escape((busy && ArmHardwareTakeover) || speakerListenActive);
             if (!settings) RefreshHudUi();
             else
             {
@@ -963,6 +1015,7 @@ namespace KoePilot.Windows
             if (busy)
             {
                 line = waitForWords ? "听你说 · 已暂停操作" :
+                    (autoPaused && takeoverPaused) ? "你已接管 · 已暂停（点继续或说「继续」）" :
                     autoPaused ? "已暂停 · 点击输入纠偏或继续" :
                     !String.IsNullOrEmpty(stepLabel) ? stepLabel : "正在执行：" + goal;
             }
@@ -1045,7 +1098,12 @@ namespace KoePilot.Windows
             // 5. Optional slim banner (DualBrain stage / PTT / external media hint)
             string banner = "";
             Color bannerDotColor = Color.FromRgb(10, 132, 255);
-            if (busy && !String.IsNullOrEmpty(brainPlanLine))
+            if (busy && autoPaused && takeoverPaused)
+            {
+                bannerDotColor = Color.FromRgb(245, 183, 79);
+                banner = "已交还键鼠 · 可自由操作，完成后点「继续」或说「继续」";
+            }
+            else if (busy && !String.IsNullOrEmpty(brainPlanLine))
             {
                 banner = brainPlanLine;
             }
@@ -1577,8 +1635,7 @@ namespace KoePilot.Windows
                 {
                     if (stage == Stage.AutoRun && autoPaused)
                     {
-                        autoPaused = false;
-                        RefreshHudUi();
+                        ResumeAutoFromPause();
                         string ok = toolReceipts.BuildFunctionOutput(call.CallId, currentJobId, voiceEpoch, "accepted", "已恢复自动操控。", step);
                         if (ok != null) live.SendRawEvent(ok);
                         return;
@@ -1887,6 +1944,103 @@ namespace KoePilot.Windows
             if (pttMode && pttSpeaking && live!=null) SetPttSpeaking(false);
         }
 
+        bool HasVoiceprintProtection()
+        {
+            var ws = live as RealtimeSocketSession;
+            return OwnerExists() || (ws != null && ws.MatchOwner != null);
+        }
+
+        void ContinueAfterEarlyLocal(Guid finishedJobId)
+        {
+            if (earlyClauseJobId != finishedJobId) return;
+            earlyClauseJobId = Guid.Empty;
+            var next = pendingAfterEarlyLocal;
+            pendingAfterEarlyLocal = null;
+            if (next != null && !closing && LiveActive) next();
+        }
+
+        void CancelEarlyClause(string reason)
+        {
+            bool hadActive = earlyClause.IsActiveForTurn(turnSerial) || earlyClauseJobId != Guid.Empty ||
+                pendingAfterEarlyLocal != null || previewButton != null;
+            earlyClause.MarkCancelled();
+            pendingAfterEarlyLocal = null;
+            earlyLeadContext = "";
+            previewButton = null;
+            if (directWork != null) directWork.Cancel();
+            if (earlyClauseJobId != Guid.Empty && stage == Stage.AutoRun && currentJobId == earlyClauseJobId)
+                StopAutoTask("已取消提前准备。", "early_cancel");
+            earlyClauseJobId = Guid.Empty;
+            if (hadActive)
+            {
+                timeline.Record("early.clause", "cancelled", new Dictionary<string, string> { { "reason", reason } });
+                if (liveTelemetry != null) liveTelemetry.MarkEarlyClause("cancelled", reason);
+            }
+        }
+
+        bool TryStartEarlyLeadingClause(string clause, bool wasPtt)
+        {
+            if (String.IsNullOrWhiteSpace(clause) || stage != Stage.Hud || prefs.GuideMode ||
+                speakerListenActive || HasVoiceprintProtection() || (live != null && live.Muted && !wasPtt))
+                return false;
+
+            string app = OpenRequest(clause);
+            if (app != null)
+            {
+                earlyClause.MarkDispatched("local_open", "已提前打开「" + app + "」");
+                timeline.Record("early.clause", "started", new Dictionary<string, string> { { "route", "local_open" } });
+                if (liveTelemetry != null) liveTelemetry.MarkEarlyClause("started", "local_open");
+                OpenLocal(clause, app, true);
+                return true;
+            }
+
+            int delta;
+            if (SkydiveVoice.TryDirectScroll(clause, out delta))
+            {
+                try
+                {
+                    IntPtr scrollHwnd = Desktop.Foreground();
+                    var scrollSnap = Desktop.CaptureSnapshot(scrollHwnd);
+                    Desktop.QuickScroll(delta);
+                    if (scrollSnap != null)
+                        recentScrollMemory.Remember(delta, scrollHwnd, scrollSnap.Pid, scrollSnap.ProcessName);
+                    earlyClause.MarkDispatched("scroll", delta < 0 ? "已提前向下滚动" : "已提前向上滚动");
+                    timeline.Record("early.clause", "started", new Dictionary<string, string> { { "route", "scroll" } });
+                    if (liveTelemetry != null)
+                    {
+                        liveTelemetry.MarkEarlyClause("started", "scroll");
+                        liveTelemetry.MarkFirstAction("early_scroll");
+                    }
+                    RememberRequest(clause);
+                    ShowBubble(delta < 0 ? "已向下滚动。" : "已向上滚动。", false);
+                    return true;
+                }
+                catch (Exception) { return false; }
+            }
+
+            var media = PlaybackCommand.Parse(clause);
+            if (media != null && (media.Kind == PlaybackCommand.Mode.Play || media.IsSeek || media.Kind == PlaybackCommand.Mode.Rate))
+            {
+                earlyClause.MarkDispatched("playback", media.ToString());
+                timeline.Record("early.clause", "started", new Dictionary<string, string> { { "route", "playback" } });
+                if (liveTelemetry != null) liveTelemetry.MarkEarlyClause("started", "playback");
+                StartPlayback(clause, media, true);
+                return true;
+            }
+
+            if (prefs.Ready() && LiveEarlyClauseGate.IsSafeReversibleClause(clause))
+            {
+                earlyClause.MarkDispatched("vision_early", "已提前启动「" + clause + "」");
+                timeline.Record("early.clause", "started", new Dictionary<string, string> { { "route", "vision_early" } });
+                if (liveTelemetry != null) liveTelemetry.MarkEarlyClause("started", "vision_early");
+                LaunchAutoGoal(clause, false, false,
+                    "【边说边做前置首句】用户仍在继续说出完整指令，请先执行这句低风险可逆前置动作；严禁擅自提交、发送、删除或执行不可逆操作。");
+                earlyClauseJobId = currentJobId;
+                return true;
+            }
+            return false;
+        }
+
         void OnLiveUserTranscript(string text, bool isFinal)
         {
             if (!View.Dispatcher.CheckAccess()) { View.Dispatcher.BeginInvoke((Action)delegate { OnLiveUserTranscript(text, isFinal); }); return; }
@@ -1963,6 +2117,31 @@ namespace KoePilot.Windows
             if (!isFinal)
             {
                 transcriptCursor.RecordPartial(cleaned, DateTime.UtcNow);
+                // P0-B Talk-while-acting: evaluate stable, safe, reversible leading clauses
+                // when voiceprint protection, guide mode, speaker-listen and active tasks are off.
+                bool allowEarly = stage == Stage.Hud && !prefs.GuideMode && !speakerListenActive &&
+                    (!live.Muted || wasPtt) && !HasVoiceprintProtection();
+                var earlyDecision = earlyClause.ObservePartial(cleaned, turnSerial, allowEarly, DateTime.UtcNow, transcriptCursor);
+                if (earlyDecision.Action == EarlyClauseAction.Cancel)
+                {
+                    CancelEarlyClause("partial_revision");
+                    RefreshHudUi();
+                    return;
+                }
+                if (earlyDecision.Action == EarlyClauseAction.Prepare)
+                {
+                    PreviewWords(earlyDecision.Clause);
+                    if (previewButton == null && earlyDecision.Clause.Contains("播放")) PreviewWords("点播放");
+                    RefreshHudUi();
+                    return;
+                }
+                if (earlyDecision.Action == EarlyClauseAction.Execute)
+                {
+                    if (!TryStartEarlyLeadingClause(earlyDecision.Clause, wasPtt))
+                        earlyClause.Reset(turnSerial);
+                    RefreshHudUi();
+                    return;
+                }
                 // An interim correction can change again. Keep the local hold
                 // intact and invalidate the plan only on a definitive command.
                 // SpeechStarted already holds the dispatch loop. A partial
@@ -1988,10 +2167,74 @@ namespace KoePilot.Windows
             transcriptCursor.Reset();
             if (String.IsNullOrWhiteSpace(cleaned))
             {
+                CancelEarlyClause("empty_final");
                 ResetVoiceTurn(false);
                 heardFinal = refused = protectResult = true;
                 RefreshHudUi();
                 return;
+            }
+
+            // P0-B: reconcile final transcript with any early leading clause dispatched during this turn.
+            var earlyRes = earlyClause.ConsumeFinal(cleaned, turnSerial);
+            if (earlyRes.WasDispatched)
+            {
+                if (earlyRes.MustCancelEarly)
+                {
+                    CancelEarlyClause("final_revision");
+                }
+                else
+                {
+                    timeline.Record("early.clause", "consumed", new Dictionary<string, string> {
+                        { "route", earlyRes.DispatchedRoute },
+                        { "hasTail", String.IsNullOrWhiteSpace(earlyRes.Remainder) ? "0" : "1" }
+                    });
+                    if (liveTelemetry != null) liveTelemetry.MarkEarlyClause("consumed", earlyRes.DispatchedRoute);
+                    voiceEpoch++;
+                    latestSpokenGoal = cleaned;
+                    timeline.Record("live.asr.final", cleaned.Length.ToString(), new Dictionary<string, string> {
+                        { "ptt", wasPtt.ToString() }, { "media", mediaPlaying.ToString() }, { "early", "1" }
+                    });
+                    longTermMemory.ObserveUserUtterance(cleaned, prefs.LongTermMemoryEnabled);
+
+                    if (String.IsNullOrWhiteSpace(earlyRes.Remainder))
+                    {
+                        routed = heardFinal = protectResult = true;
+                        waitForWords = false;
+                        turnSerial++;
+                        earlyClauseJobId = Guid.Empty;
+                        RefreshHudUi();
+                        return;
+                    }
+
+                    string tailLeadNote = "本轮前置低风险动作「" + earlyRes.DispatchedClause + "」已提前执行，切勿重复执行前置动作；仅处理后续要求：" + earlyRes.Remainder;
+                    if (earlyClauseJobId != Guid.Empty && stage == Stage.AutoRun && currentJobId == earlyClauseJobId)
+                    {
+                        if (earlyRes.DispatchedRoute == "vision_early")
+                        {
+                            ApplyInFlightSteer(cleaned, tailLeadNote);
+                        }
+                        else
+                        {
+                            string tailText = earlyRes.Remainder;
+                            bool tailPtt = wasPtt;
+                            pendingAfterEarlyLocal = delegate {
+                                earlyLeadContext = tailLeadNote;
+                                RouteFinal(tailText, tailPtt);
+                            };
+                        }
+                        routed = heardFinal = protectResult = true;
+                        waitForWords = false;
+                        turnSerial++;
+                        RefreshHudUi();
+                        return;
+                    }
+
+                    earlyClauseJobId = Guid.Empty;
+                    earlyLeadContext = tailLeadNote;
+                    RefreshHudUi();
+                    RouteFinal(earlyRes.Remainder, wasPtt);
+                    return;
+                }
             }
 
             if (directWork!=null) directWork.Cancel();
@@ -2106,6 +2349,7 @@ namespace KoePilot.Windows
         internal void ApplyExternalAudioShield(bool playing)
         {
             if (!LiveActive || closing) return;
+            mediaShieldEpoch++;
             // Watchdog for an interrupted audio callback. Never mute or discard a user turn here.
             bool timeout = !pttSpeaking && audioGuard.IsDucking &&
                 (DateTime.UtcNow - duckStartedUtc).TotalSeconds > 15;
@@ -2125,6 +2369,7 @@ namespace KoePilot.Windows
             if (Interlocked.CompareExchange(ref mediaSampleBusy, 1, 0) != 0) return;
             var probe = ExternalMediaProbe;
             var session = live;
+            int epoch = mediaShieldEpoch;
             Task.Run(delegate {
                 bool playing = false;
                 try { if (probe != null) playing = probe(); }
@@ -2135,7 +2380,7 @@ namespace KoePilot.Windows
                     {
                         View.Dispatcher.BeginInvoke((Action)delegate {
                             Interlocked.Exchange(ref mediaSampleBusy, 0);
-                            if (session==live) ApplyExternalAudioShield(playing);
+                            if (session==live && epoch == mediaShieldEpoch) ApplyExternalAudioShield(playing);
                         });
                     }
                 }
@@ -2314,6 +2559,10 @@ namespace KoePilot.Windows
             recentScrollMemory.Clear();
             pendingDanglingCondition = "";
             transcriptCursor.Reset();
+            earlyClause.Reset(turnSerial);
+            pendingAfterEarlyLocal = null;
+            earlyLeadContext = "";
+            if (!preserveAutoTask) earlyClauseJobId = Guid.Empty;
             pttMode = false;
             pttSpeaking = false;
             micSilent = externalMediaActive = false;
@@ -2395,7 +2644,73 @@ namespace KoePilot.Windows
         void ToggleAutoPause()
         {
             if (stage != Stage.AutoRun) return;
-            autoPaused = !autoPaused;
+            if (autoPaused) ResumeAutoFromPause();
+            else
+            {
+                autoPaused = true;
+                RefreshHudUi();
+            }
+        }
+
+        internal void TriggerUserTakeoverForTest(TakeoverSource source = TakeoverSource.PointerMove)
+        {
+            OnHardwareTakeover(source);
+        }
+
+        void OnHardwareTakeover(TakeoverSource source)
+        {
+            if (closing) return;
+            if (!View.Dispatcher.CheckAccess())
+            {
+                View.Dispatcher.BeginInvoke((Action)delegate { OnHardwareTakeover(source); });
+                return;
+            }
+            EnterTakeoverPause(source);
+        }
+
+        void EnterTakeoverPause(TakeoverSource source)
+        {
+            if (closing || stage != Stage.AutoRun || readOnly) return;
+            if (autoPaused && takeoverPaused) return;
+            var sw = Stopwatch.StartNew();
+            string srcName = source == TakeoverSource.None ? "manual" : source.ToString();
+            if (liveTelemetry != null) liveTelemetry.MarkControlStop("takeover_requested", srcName);
+            // Immediately yield keyboard/mouse priority and release any held input.
+            Desktop.ArmTakeover(false);
+            followController.RequestStop(FollowEndReason.ExternalStop);
+            Desktop.ReleaseHeldMouseByVoice();
+            if (PointerLease.Current.IsParked) Desktop.RestoreBorrowedPointer();
+            takeoverPaused = true;
+            takeoverSource = source;
+            runTakeoverPauses++;
+            if (activeActionFrames != null) activeActionFrames.Invalidate();
+            if (activePlan != null)
+            {
+                activePlan.TakeoverPaused = true;
+                activePlan.Cancel();
+            }
+            autoPaused = true;
+            ClearAnnotation();
+            stepLabel = "你已接管 · 已暂停操作";
+            ShowBubble("检测到你接管了键鼠，已暂停并保留进度。完成后点「继续」或说「继续」将重新看屏核对。", false);
+            timeline.Record("takeover.paused", srcName, new Dictionary<string, string> { { "step", step.ToString() } }, sw.ElapsedMilliseconds);
+            if (liveTelemetry != null) liveTelemetry.MarkControlStop("takeover_paused", srcName);
+            RefreshHudUi();
+        }
+
+        void ResumeAutoFromPause()
+        {
+            if (stage != Stage.AutoRun) return;
+            if (takeoverPaused)
+            {
+                takeoverPaused = false;
+                takeoverSource = TakeoverSource.None;
+                if (activeActionFrames != null) activeActionFrames.Invalidate();
+                if (!readOnly && ArmHardwareTakeover) Desktop.ArmTakeover(true);
+                timeline.Record("takeover.resumed", "user_continue");
+                if (liveTelemetry != null) liveTelemetry.MarkControlStop("takeover_resumed", "user_continue");
+            }
+            autoPaused = false;
             RefreshHudUi();
         }
 
@@ -2421,8 +2736,9 @@ namespace KoePilot.Windows
             else if (mode=="refine") ApplyInFlightSteer(next);
             else
             {
-                if (mode!="ignore") autoPaused=mode=="pause";
-                RefreshHudUi();
+                if (mode == "resume") ResumeAutoFromPause();
+                else if (mode != "ignore") { autoPaused = mode == "pause"; RefreshHudUi(); }
+                else RefreshHudUi();
             }
             timeline.Record("live.route", mode=="cancel" ? "stop" : mode);
             return true;
@@ -2438,7 +2754,7 @@ namespace KoePilot.Windows
             if (activePlan != null) activePlan.Cancel();
             taskState.Steer(currentJobId, clean);
             RememberRequest(clean);
-            autoPaused = false;
+            ResumeAutoFromPause();
             stepLabel = "纠偏：" + clean;
             RefreshHudUi();
         }
@@ -2486,6 +2802,7 @@ namespace KoePilot.Windows
             brainPlanLine = priorPlanSummary;
             bubbleText = "";
             bubbleIsError = false;
+            ResetRunMetrics();
             Run(AutoLoop);
         }
 
@@ -2540,6 +2857,14 @@ namespace KoePilot.Windows
             if (Handle != IntPtr.Zero) Native.DodgePointIfOverlapping(Handle, pt);
         }
 
+        void ShowOrUpdateAnnotation(DesktopFrame currentFrame, AgentAction visualAction)
+        {
+            if (annotation != null && !annotation.IsDisposed)
+                annotation.Update(currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, visualAction);
+            else
+                annotation = new Annotation(Handle, currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, visualAction);
+        }
+
         void ShowActionAnnotation(DesktopFrame currentFrame, AgentAction action)
         {
             if (currentFrame == null || action == null) return;
@@ -2549,7 +2874,7 @@ namespace KoePilot.Windows
                 int ay = action.Kind == "arrow" ? action.Y2 : action.Kind == "box" ? (action.Y + action.Y2) / 2 : action.Y;
                 var guidePt = Desktop.Map(currentFrame.Bounds, ax, ay);
                 DodgeHudFromPoint(guidePt);
-                annotation = new Annotation(Handle, currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, action);
+                ShowOrUpdateAnnotation(currentFrame, action);
                 return;
             }
             if (action.Kind == "click_element" && currentFrame.Controls != null)
@@ -2563,7 +2888,7 @@ namespace KoePilot.Windows
                     var box = new AgentAction { Kind = "box", X = x1, Y = y1, X2 = x2, Y2 = y2, Label = String.IsNullOrEmpty(action.Label) ? ctrl.Name : action.Label };
                     var pt = Desktop.Map(currentFrame.Bounds, ctrl.X, ctrl.Y);
                     DodgeHudFromPoint(pt);
-                    annotation = new Annotation(Handle, currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, box);
+                    ShowOrUpdateAnnotation(currentFrame, box);
                 }
                 return;
             }
@@ -2573,7 +2898,7 @@ namespace KoePilot.Windows
                 var dot = new AgentAction { Kind = "point", X = action.X, Y = action.Y, Label = lbl };
                 var pt = Desktop.Map(currentFrame.Bounds, action.X, action.Y);
                 DodgeHudFromPoint(pt);
-                annotation = new Annotation(Handle, currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, dot);
+                ShowOrUpdateAnnotation(currentFrame, dot);
                 return;
             }
             if (Policy.IsPointer(action))
@@ -2581,7 +2906,7 @@ namespace KoePilot.Windows
                 var pt = Desktop.Map(currentFrame.Bounds, action.Kind == "drag" ? action.X2 : action.X,
                     action.Kind == "drag" ? action.Y2 : action.Y);
                 DodgeHudFromPoint(pt);
-                annotation = new Annotation(Handle, currentFrame.Window, currentFrame.OriginalBounds, currentFrame.Bounds, action);
+                ShowOrUpdateAnnotation(currentFrame, action);
             }
         }
 
@@ -2731,7 +3056,7 @@ namespace KoePilot.Windows
             ClearAnnotation();
             frame = null;
             screenHistory.Clear();
-            if (!keys.Escape(true)) throw new InvalidOperationException("无法注册全局 Esc 急停快捷键，已禁止自动操控。");
+            if (ArmHardwareTakeover && !keys.Escape(true)) throw new InvalidOperationException("无法注册全局 Esc 急停快捷键，已禁止自动操控。");
             if (!captureExcluded) captureExcluded = Native.ExcludeFromCapture(View);
             if (brain == null)
             {
@@ -2749,7 +3074,7 @@ namespace KoePilot.Windows
             checkpoint.StepLimit = budget.Limit;
             checkpoint.Steps = 0;
             if (!readOnly && !LongHorizonEngine.NeedsAudit(goal, checkpoint) && await TryQuickButton(goal,token)) return;
-            if (!readOnly)
+            if (!readOnly && ArmHardwareTakeover)
             {
                 Desktop.ArmTakeover(true);
                 timeline.Record("input.hook", InputHook.Installed ? "armed" : "unavailable",
@@ -2764,11 +3089,16 @@ namespace KoePilot.Windows
                 new Desktop.ActionFrames(token, () => !dispatchGate.MayCommit || closing ? -1 : batchRevision) : null)
             {
                 activePlan = plan;
+                activeActionFrames = frames;
                 try
                 {
                     await RunPlan(plan, frames, budget, checkpoint, installedApps);
                 }
-                finally { if (activePlan == plan) activePlan = null; }
+                finally
+                {
+                    if (activePlan == plan) activePlan = null;
+                    if (activeActionFrames == frames) activeActionFrames = null;
+                }
             }
         }
 
@@ -2787,6 +3117,8 @@ namespace KoePilot.Windows
             int sameSpotClicks = 0;
             int lastClickX = -1, lastClickY = -1;
             int lastSettledClickX = -1, lastSettledClickY = -1;
+            int ineffectiveUiaX = -1, ineffectiveUiaY = -1;
+            IntPtr ineffectiveUiaWin = IntPtr.Zero;
             bool toggleWarned = false;
             string lastSearchQuery = "";
             int[] previousSamples = null;
@@ -2796,6 +3128,7 @@ namespace KoePilot.Windows
             int revision = batchRevision;
             int rejectedAudits = 0;
             string reviewContext = "";
+            long lastDispatchEndMs = -1;
             progressGuard.Reset();
             cycleDetector.Reset();
             pointerMarker = null;
@@ -2871,14 +3204,24 @@ namespace KoePilot.Windows
                 }
                 DesktopFrame captured = null;
                 bool retryCaptureFocus = false;
+                long stepCaptureMs = 0;
+                bool stepReusedFrame = false;
+                bool needModelAssets = pendingStep == null || pendingStep.Action.Kind == "click_element";
+                Task<string> openAppsTask = (!readOnly && needModelAssets)
+                    ? Task.Run(() => String.Join("、", Target.Available().Select(t => t.Name).Take(8).ToArray()), token)
+                    : null;
                 try
                 {
                     IntPtr extHint = lastExternalWindow;
                     string currentGoalHint = goal;
                     var captureSw=Stopwatch.StartNew();
                     captured = await Task.Run(() => frames == null ? CaptureTask(1600, token, extHint, currentGoalHint) :
-                        Desktop.CaptureScreen(1600, token, extHint, currentGoalHint, frames), token);
-                    timeline.Record("screen.capture",captured.Controls.Count>0?"controls":"pixels",null,captureSw.ElapsedMilliseconds);
+                        Desktop.CaptureScreen(1600, token, extHint, currentGoalHint, frames, needModelAssets), token);
+                    captureSw.Stop();
+                    stepCaptureMs = captureSw.ElapsedMilliseconds;
+                    stepReusedFrame = captured.StreamCapture;
+                    if (stepReusedFrame) runReusedFrames++;
+                    timeline.Record("screen.capture",!needModelAssets ? "lightweight" : captured.Controls.Count>0?"controls":"pixels",null,stepCaptureMs);
                     if (captured.StreamCapture) timeline.Record("screen.stream","reused");
                 }
                 catch (FocusChanged)
@@ -2913,7 +3256,7 @@ namespace KoePilot.Windows
                 {
                     screenChangedSinceLast = true;
                 }
-                if (frame != null)
+                if (frame != null && frame.Jpeg != null && frame.Jpeg.Length > 0)
                 {
                     screenHistory.Add(frame);
                     if (screenHistory.Count > 3) screenHistory.RemoveAt(0);
@@ -2960,12 +3303,12 @@ namespace KoePilot.Windows
                 budget.BeginTurn();
                 checkpoint.Steps = step = budget.Used;
                 previousSamples = captured.Samples;
-                var localWords = readOnly ? null : Alignment.Start(frame.Jpeg,token);
-                string openApps = readOnly ? "" : String.Join("、", Target.Available().Select(t => t.Name).Take(8).ToArray());
-                string context = BuildModelContext(frame.Title, installedApps, openApps) + reviewContext;
+                var localWords = (readOnly || !needModelAssets || frame.Jpeg == null) ? null : Alignment.Start(frame.Jpeg,token);
+                string openApps = openAppsTask == null ? "" : await openAppsTask;
+                string context = needModelAssets ? (BuildModelContext(frame.Title, installedApps, openApps) + reviewContext) : "";
                 // v0.6.2 window-bound every-step red crosshair offscreen annotation.
                 byte[] annotatedJpeg = null;
-                if (!readOnly && pointerMarker != null && pointerMarker.Matches(frame))
+                if (!readOnly && needModelAssets && frame.Jpeg != null && pointerMarker != null && pointerMarker.Matches(frame))
                 {
                     annotatedJpeg = PointerMarkerAnnotation.Annotate(frame.Jpeg, pointerMarker.X, pointerMarker.Y);
                     string markerCue = pointerMarker.WasBlocked ? PointerMarkerAnnotation.BlockedPromptCue
@@ -3041,6 +3384,7 @@ namespace KoePilot.Windows
                 Decision reply;
                 bool retryModel = false;
                 string invalidShape = "";
+                bool stepUsedBatchCache = pendingStep != null;
                 var askSw = Stopwatch.StartNew();
                 try
                 {
@@ -3052,11 +3396,15 @@ namespace KoePilot.Windows
                         if (!Desktop.SameSurface(batch.Origin, frame)) throw new FocusChanged();
                     }
                     else if (readOnly)
+                    {
+                        runModelCalls++;
                         reply = await Vision.AskAsync(prefs.Url,prefs.Model,prefs.Key,frame.Jpeg,goal,context,true,token,
                             "", true, null, null, null, prefs.CoordinateSpace, frame.Width, frame.Height, outputBudgetOverride,
                             priorImages, priorLabels);
+                    }
                     else if (!isR2Surface && ActionBatch.Fits(step, budget.Limit))
                     {
+                        runModelCalls++;
                         revision = batchRevision;
                         int requestedAt = revision;
                         batch = new ActionBatch(() => batchRevision != requestedAt) {
@@ -3070,8 +3418,12 @@ namespace KoePilot.Windows
                         reply = await batch.NextAsync();
                         if (batch.Index == 0) batch = null;
                     }
-                    else reply = await brain.AskAsync(frame, goal, context, false, token, true, null, outputBudgetOverride, annotatedJpeg,
-                        priorImages, priorLabels);
+                    else
+                    {
+                        runModelCalls++;
+                        reply = await brain.AskAsync(frame, goal, context, false, token, true, null, outputBudgetOverride, annotatedJpeg,
+                            priorImages, priorLabels);
+                    }
                     await WaitForInput(token);
                     Desktop.ThrowIfTakenOver(token);
                 }
@@ -3093,6 +3445,7 @@ namespace KoePilot.Windows
                 catch (Exception ex)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (ex is UserTakeoverException) throw;
                     if (batch != null && batch.Started)
                     {
                         timeline.Record("action.batch", "aborted");
@@ -3556,6 +3909,12 @@ namespace KoePilot.Windows
 
                 var currentFrame = frame;
                 currentFrame.Speed = prefs.ActionSpeed;
+                currentFrame.UsedUiaFastPath = false;
+                IntPtr curActionWin = currentFrame.CapturedForeground != IntPtr.Zero ? currentFrame.CapturedForeground : currentFrame.Window;
+                currentFrame.SkipUiaFastPath = candidateX >= 0 && ineffectiveUiaWin != IntPtr.Zero &&
+                    curActionWin == ineffectiveUiaWin &&
+                    Math.Abs(candidateX - ineffectiveUiaX) <= 25 && Math.Abs(candidateY - ineffectiveUiaY) <= 25;
+                long stepGapMs = (runTimer != null && lastDispatchEndMs >= 0) ? Math.Max(0, runTimer.ElapsedMilliseconds - lastDispatchEndMs) : -1;
                 var execSw = Stopwatch.StartNew();
                 bool retryExecFocus = false;
                 TypedFeedback beforeFind = null;
@@ -3655,7 +4014,10 @@ namespace KoePilot.Windows
                     autonomousAskRecoveries = 0;
                     resumeCheckpointContext = "";
                     execSw.Stop();
-                    timeline.Record("action.dispatch", action.Kind, null, execSw.ElapsedMilliseconds);
+                    if (currentFrame.UsedUiaFastPath) runUiaFastPaths++;
+                    if (runTimer != null) lastDispatchEndMs = runTimer.ElapsedMilliseconds;
+                    if (liveTelemetry != null) liveTelemetry.MarkFirstAction(currentFrame.UsedUiaFastPath ? "uia_fastpath_" + action.Kind : action.Kind);
+                    timeline.Record("action.dispatch", action.Kind, currentFrame.UsedUiaFastPath ? new Dictionary<string, string> { { "fastpath", "uia" } } : null, execSw.ElapsedMilliseconds);
                     if (action.Kind != "wait")
                     {
                         lastInputNs = VoiceOnsetSceneTimeline.NowNs();
@@ -3668,6 +4030,7 @@ namespace KoePilot.Windows
                 catch (InvalidOperationException ex)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (ex is UserTakeoverException) throw;
                     ClearAnnotation();
                     timeline.Record("action.error", action.Kind, new Dictionary<string, string> { { "error", ex.Message } }, execSw.ElapsedMilliseconds);
                     if (batch != null)
@@ -3759,7 +4122,29 @@ namespace KoePilot.Windows
                     return reaction;
                 },token);
                 token.ThrowIfCancellationRequested();
+                feedbackTimer.Stop();
                 timeline.Record("screen.reaction",observation,null,feedbackTimer.ElapsedMilliseconds);
+                if (currentFrame.UsedUiaFastPath && observation == "unchanged" && candidateX >= 0)
+                {
+                    ineffectiveUiaWin = currentFrame.CapturedForeground != IntPtr.Zero ? currentFrame.CapturedForeground : currentFrame.Window;
+                    ineffectiveUiaX = candidateX;
+                    ineffectiveUiaY = candidateY;
+                }
+                else if (observation == "settled" || observation == "typed" || observation == "selected")
+                {
+                    ineffectiveUiaWin = IntPtr.Zero;
+                    ineffectiveUiaX = ineffectiveUiaY = -1;
+                }
+                timeline.Record("step.cycle", action.Kind, new Dictionary<string, string> {
+                    { "capture_ms", stepCaptureMs.ToString() },
+                    { "ask_ms", askSw.ElapsedMilliseconds.ToString() },
+                    { "dispatch_ms", execSw.ElapsedMilliseconds.ToString() },
+                    { "reaction_ms", feedbackTimer.ElapsedMilliseconds.ToString() },
+                    { "reused", stepReusedFrame ? "1" : "0" },
+                    { "fastpath", currentFrame.UsedUiaFastPath ? "1" : "0" },
+                    { "batch", stepUsedBatchCache ? "1" : "0" },
+                    { "obs", observation }
+                }, stepGapMs >= 0 ? (long?)stepGapMs : null);
                 bool actionChanged = observation == "settled" || observation == "typed" || observation == "selected";
                 if (beforeClick != null)
                 {
@@ -3887,6 +4272,21 @@ namespace KoePilot.Windows
                 IntPtr fgNow=Desktop.Foreground();
                 if (fgNow!=IntPtr.Zero && !Desktop.IsOwnWindow(fgNow)) lastExternalWindow=fgNow;
             }
+            catch (UserTakeoverException tex)
+            {
+                plan.Job.ThrowIfCancellationRequested();
+                EnterTakeoverPause(tex.TakeoverKind);
+                if (frames != null) frames.Invalidate();
+                pendingStep = null;
+                batch = null;
+                pointerMarker = null;
+                textInputLicense = null;
+                previousSamples = null;
+                screenChangedSinceLast = true;
+                Remember("【用户接管暂停】用户手动接管了键鼠操作，已释放控制并取消旧派发。恢复后请重新核对最新画面，切勿重复用户已完成的操作。");
+                if (brain != null) brain.RecordTakeoverInterrupt("用户手动接管暂停，恢复后按最新画面核对继续。");
+                plan.Restart(false);
+            }
             catch (ActionBatch.Superseded)
             {
                 plan.Job.ThrowIfCancellationRequested();
@@ -3898,13 +4298,29 @@ namespace KoePilot.Windows
             }
             catch (OperationCanceledException)
             {
-                // Only a superseded plan may restart. Esc, takeover and shutdown
-                // terminate the entire job, even when speech arrives concurrently.
+                // Hard stops (Esc, Stop button, spoken stop, lock, shutdown) cancel plan.Job
+                // and ALWAYS terminate immediately. Only a superseded plan or soft takeover
+                // pause may restart and wait for explicit resume.
                 if (!plan.Token.IsCancellationRequested || plan.Job.IsCancellationRequested) throw;
                 ClearAnnotation();
                 pendingStep = null;
-                plan.Restart(batch != null);
-                timeline.Record("action.interrupted", "recapture");
+                if (plan.TakeoverPaused)
+                {
+                    if (frames != null) frames.Invalidate();
+                    batch = null;
+                    pointerMarker = null;
+                    textInputLicense = null;
+                    previousSamples = null;
+                    screenChangedSinceLast = true;
+                    Remember("【用户接管暂停】用户手动接管了键鼠操作，已释放控制并取消旧派发。恢复后请重新核对最新画面，切勿重复用户已完成的操作。");
+                    if (brain != null) brain.RecordTakeoverInterrupt("用户手动接管暂停，恢复后按最新画面核对继续。");
+                    plan.Restart(false);
+                }
+                else
+                {
+                    plan.Restart(batch != null);
+                    timeline.Record("action.interrupted", "recapture");
+                }
             }
 
             timeline.Record("agent.budget", "exhausted", new Dictionary<string,string> { { "limit", budget.Limit.ToString() } });
@@ -3925,14 +4341,18 @@ namespace KoePilot.Windows
             }
             if (shareFrame && !readOnly) RememberRequest(goal);
             taskState.Finish(currentJobId, state, message, step);
+            long? finishElapsed = runTimer != null ? (long?)runTimer.ElapsedMilliseconds : null;
             timeline.Record("agent.finish", state.ToString(), new Dictionary<string, string> {
-                { "steps", step.ToString() }, { "effects", completionTracker.Effects.ToString() }
-            });
+                { "steps", step.ToString() }, { "effects", completionTracker.Effects.ToString() },
+                { "model_calls", runModelCalls.ToString() }, { "reused_frames", runReusedFrames.ToString() },
+                { "uia_fastpath", runUiaFastPaths.ToString() }, { "takeover_pauses", runTakeoverPauses.ToString() },
+                { "fail_reason", CategorizeRunOutcome(state, runFailCategory, message) }
+            }, finishElapsed);
             workingMemory.RecordTurn(goal, frame == null ? "桌面" : frame.Title, history, state, message, completionTracker.InAppEffects);
             toolReceipts.StageJobResult(currentJobId, voiceEpoch, state, message, step, completionTracker.Effects, completionTracker.InAppEffects,
                 goal, workingMemory.ActiveTopic);
             DisposeBrain();
-            if (!readOnly) ClearAnnotation();
+            if (!readOnly) DisposeAnnotation();
             history.Clear();
             taskNotes.Clear();
             screenHistory.Clear();
@@ -3944,6 +4364,8 @@ namespace KoePilot.Windows
             stepLabel = "";
             brainPlanLine = "";
             autoPaused = false;
+            takeoverPaused = false;
+            takeoverSource = TakeoverSource.None;
             Render(Stage.Hud);
             ShowBubble(message, state == RunOutcomeState.Failed);
             if (LiveConnected)
@@ -4549,6 +4971,7 @@ namespace KoePilot.Windows
         public void Dispose()
         {
             closing = true;
+            InputHook.TakeoverTriggered -= OnHardwareTakeover;
             ClearSettingSecrets();
             UnhookSystemEvents();
             CancelOwnerSetup();

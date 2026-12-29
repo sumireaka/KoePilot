@@ -953,4 +953,210 @@ namespace KoePilot.Windows
             return null;
         }
     }
+
+    // ==================== 7. Production Talk-While-Acting Early Clause Coordinator (P0-B) ====================
+    internal enum EarlyClauseAction { None, Prepare, Execute, Cancel }
+
+    internal sealed class EarlyClauseDecision
+    {
+        public EarlyClauseAction Action;
+        public string Clause = "";
+    }
+
+    internal sealed class EarlyFinalResolution
+    {
+        public bool WasDispatched;
+        public bool MustCancelEarly;
+        public string DispatchedClause = "";
+        public string DispatchedRoute = "";
+        public string Remainder = "";
+    }
+
+    // Tracks streaming partial stability per turnSerial so a verified, reversible
+    // leading clause can start read-only prep on the 1st match and execute at most
+    // once on the 2nd consecutive stable match, while any revision/negation/stop
+    // cancels immediately and poisons the rest of the turn.
+    internal sealed class EarlyClauseCoordinator
+    {
+        static readonly string[] LeadingTailConnectors = { "然后", "接着", "并且", "同时", "之后", "再", "并" };
+
+        int turnSerial = -1;
+        string candidate = "";
+        int stableCount;
+        bool prepared;
+        bool dispatched;
+        bool cancelled;
+        string dispatchedClause = "";
+        string dispatchedRoute = "";
+        string dispatchedSummary = "";
+
+        public bool IsActiveForTurn(int currentTurnSerial)
+        {
+            return turnSerial == currentTurnSerial && dispatched && !cancelled;
+        }
+
+        public string DispatchedClause { get { return dispatchedClause; } }
+        public string DispatchedRoute { get { return dispatchedRoute; } }
+        public string DispatchedSummary { get { return dispatchedSummary; } }
+
+        public void Reset(int newTurnSerial)
+        {
+            turnSerial = newTurnSerial;
+            candidate = "";
+            stableCount = 0;
+            prepared = false;
+            dispatched = false;
+            cancelled = false;
+            dispatchedClause = "";
+            dispatchedRoute = "";
+            dispatchedSummary = "";
+        }
+
+        public void MarkDispatched(string route, string summary = "")
+        {
+            dispatchedRoute = route ?? "";
+            dispatchedSummary = summary ?? "";
+        }
+
+        public void MarkCancelled()
+        {
+            cancelled = true;
+            candidate = "";
+            stableCount = 0;
+        }
+
+        static bool HasCancellationOrRevision(string text)
+        {
+            if (String.IsNullOrWhiteSpace(text)) return false;
+            return SpokenRevision.PauseNow(text) ||
+                SpokenRevision.Changed(text) ||
+                Utterance.Refusal(text) ||
+                SkydiveVoice.IsStopCommand(text) ||
+                SpeechReleaseGate.IsPoliteOrLiveStop(text) ||
+                SpeechReleaseGate.ContainsReleaseNegation(text) ||
+                SpeechConditionGuard.IsCorrectionIntent(text) ||
+                SpeechConditionGuard.IsIncompleteCorrectionStub(text);
+        }
+
+        public EarlyClauseDecision ObservePartial(string partial, int currentTurnSerial, bool allowAction,
+            DateTime nowUtc, TranscriptCursor cursor = null)
+        {
+            if (currentTurnSerial != turnSerial) Reset(currentTurnSerial);
+            string raw = (partial ?? "").Trim();
+            if (raw.Length == 0) return new EarlyClauseDecision { Action = EarlyClauseAction.None };
+
+            if (HasCancellationOrRevision(raw))
+            {
+                bool hadWork = prepared || dispatched;
+                MarkCancelled();
+                return new EarlyClauseDecision { Action = hadWork ? EarlyClauseAction.Cancel : EarlyClauseAction.None };
+            }
+
+            if (cancelled || dispatched)
+                return new EarlyClauseDecision { Action = EarlyClauseAction.None };
+            if (!allowAction)
+                return new EarlyClauseDecision { Action = EarlyClauseAction.None };
+            if (cursor != null && cursor.IsNegationPoisoned)
+                return new EarlyClauseDecision { Action = EarlyClauseAction.None };
+
+            string lead = LiveEarlyClauseGate.SafeLeadingClause(raw);
+            if (lead == null || SpeechConditionGuard.IsDanglingCondition(lead))
+            {
+                candidate = "";
+                stableCount = 0;
+                return new EarlyClauseDecision { Action = EarlyClauseAction.None };
+            }
+
+            if (String.Equals(lead, candidate, StringComparison.Ordinal))
+                stableCount++;
+            else
+            {
+                candidate = lead;
+                stableCount = 1;
+            }
+
+            if (stableCount == 1)
+            {
+                prepared = true;
+                return new EarlyClauseDecision { Action = EarlyClauseAction.Prepare, Clause = lead };
+            }
+
+            dispatched = true;
+            dispatchedClause = lead;
+            return new EarlyClauseDecision { Action = EarlyClauseAction.Execute, Clause = lead };
+        }
+
+        public EarlyFinalResolution ConsumeFinal(string finalText, int currentTurnSerial)
+        {
+            var res = new EarlyFinalResolution();
+            if (currentTurnSerial != turnSerial || !dispatched)
+            {
+                Reset(currentTurnSerial);
+                return res;
+            }
+
+            res.WasDispatched = true;
+            res.DispatchedClause = dispatchedClause;
+            res.DispatchedRoute = dispatchedRoute;
+
+            string raw = (finalText ?? "").Trim();
+            if (cancelled || raw.Length == 0 || HasCancellationOrRevision(raw))
+            {
+                res.MustCancelEarly = true;
+                Reset(currentTurnSerial);
+                return res;
+            }
+
+            string remainder;
+            if (!TryStripLeadingClause(raw, dispatchedClause, out remainder))
+            {
+                res.MustCancelEarly = true;
+                Reset(currentTurnSerial);
+                return res;
+            }
+
+            res.Remainder = remainder;
+            Reset(currentTurnSerial);
+            return res;
+        }
+
+        internal static bool TryStripLeadingClause(string fullText, string leadClause, out string remainder)
+        {
+            remainder = "";
+            string full = (fullText ?? "").Trim();
+            string lead = (leadClause ?? "").Trim();
+            if (full.Length == 0 || lead.Length == 0) return false;
+
+            string compactFull = Regex.Replace(full, @"[\s，,。！？!?；;、]+", "");
+            string compactLead = Regex.Replace(lead, @"[\s，,。！？!?；;、]+", "");
+            if (compactLead.Length == 0 || !compactFull.StartsWith(compactLead, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            // Advance through fullText matching the non-punctuation characters of leadClause.
+            int matched = 0;
+            int cutPos = 0;
+            for (int i = 0; i < full.Length && matched < compactLead.Length; i++)
+            {
+                char c = full[i];
+                if (" \t\r\n，,。！？!?；;、".IndexOf(c) >= 0) { cutPos = i + 1; continue; }
+                if (Char.ToLowerInvariant(c) != Char.ToLowerInvariant(compactLead[matched])) return false;
+                matched++;
+                cutPos = i + 1;
+            }
+            if (matched != compactLead.Length) return false;
+
+            string tail = full.Substring(cutPos).TrimStart(' ', '\t', '，', ',', '。', '！', '!', '；', ';', '、');
+            for (int i = 0; i < LeadingTailConnectors.Length; i++)
+            {
+                string conn = LeadingTailConnectors[i];
+                if (tail.StartsWith(conn, StringComparison.Ordinal))
+                {
+                    tail = tail.Substring(conn.Length).TrimStart(' ', '\t', '，', ',', '。', '！', '!', '；', ';', '、');
+                    break;
+                }
+            }
+            remainder = tail.Trim();
+            return true;
+        }
+    }
 }

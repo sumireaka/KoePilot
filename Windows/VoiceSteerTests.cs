@@ -68,7 +68,11 @@ namespace KoePilot.Windows
                             ((Button)controller.View.FindName("LiveToggle")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                             await Until(() => voice.Connected, "test voice transport did not connect");
                             await RunScenario(controller, server, asr, voice, samples, handle);
-                            if (samples == null) await InterruptDispatch(controller, server, asr);
+                            if (samples == null)
+                            {
+                                await InterruptDispatch(controller, server, asr);
+                                await VerifyVoiceprintBlocksEarlyClause(controller, asr, voice);
+                            }
                             code = 0;
                         }
                         catch (Exception ex)
@@ -233,7 +237,46 @@ namespace KoePilot.Windows
             asr.Say(3, "");
             await Until(() => started == 2, "empty final must release temporary hold");
             Check(writes == 0, "interrupted input was sent");
+        }
+
+        // P0-B voiceprint guard: with voiceprint active, bystander partials & rejected finals
+        // must NEVER fire early-clause Play/Open actions before speaker authentication succeeds.
+        static async Task VerifyVoiceprintBlocksEarlyClause(PanelController controller, AsrFixture asr, RealtimeSocketSession voice)
+        {
+            ((Button)controller.View.FindName("StopOrHide")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(80);
             controller.EndLive("", false);
+            await Task.Delay(80);
+            // Reconnect cleanly with voiceprint MatchOwner active.
+            var asr2 = new AsrFixture();
+            var voice2 = asr2.Session();
+            int plays = 0, rejected = 0, accepted = 0;
+            voice2.MatchOwner = pcm => pcm[0] > 0;
+            voice2.SpeakerDecision += v => {
+                if (v == "accepted") accepted++;
+                else if (v == "not_matched") rejected++;
+            };
+            controller.LiveFactory = p => voice2;
+            controller.ControlPlayer = (t, cmd, ct) => {
+                if (cmd.Kind == PlaybackCommand.Mode.Play) Interlocked.Increment(ref plays);
+                return Task.FromResult(PlaybackResult.Applied("已播放", true));
+            };
+            ((Button)controller.View.FindName("LiveToggle")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Until(() => voice2.Connected, "voiceprint early-clause session did not connect");
+
+            var bystander = Clip(null, false);
+            asr2.Bridge.EmitLocalSpeech();
+            asr2.Bridge.EmitPcm(Convert.ToBase64String(bystander));
+            asr2.Say(1, "帮我播放这个视频，然后你帮我盯着画面", false);
+            asr2.Say(1, "帮我播放这个视频，然后你帮我盯着画面", false);
+            await Task.Delay(160);
+            Check(plays == 0, "voiceprint protection leaked an early partial action!");
+            asr2.Say(1, "帮我播放这个视频，然后你帮我盯着画面。", begin: 0, end: bystander.Length / 32);
+            await Until(() => rejected == 1, "bystander final was not rejected");
+            await Task.Delay(120);
+            Check(plays == 0 && accepted == 0, "rejected bystander triggered Play!");
+            controller.EndLive("", false);
+            Console.WriteLine("Steer: P0-B voiceprint blocked bystander early partials and rejected final.");
         }
     }
 }

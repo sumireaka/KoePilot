@@ -562,6 +562,38 @@ namespace KoePilot.Windows
             Check(cursor.TryEarlySplit("发送消息，然后打开设置", t0) == null &&
                 cursor.TryEarlySplit("发送消息，然后打开设置", t0.AddMilliseconds(100)) == null, "irreversible lead never early-splits");
 
+            // P0-B EarlyClauseCoordinator: 2-partial stability, revision cancel, dedup, voiceprint/guide block
+            var ec = new EarlyClauseCoordinator();
+            var d1 = ec.ObservePartial("帮我播放这个视频，然后你帮我盯", 1, true, t0, cursor);
+            Check(d1.Action == EarlyClauseAction.Prepare && d1.Clause == "帮我播放这个视频", "1st stable partial prepares only");
+            var d2 = ec.ObservePartial("帮我播放这个视频，然后你帮我盯着画面", 1, true, t0.AddMilliseconds(120), cursor);
+            Check(d2.Action == EarlyClauseAction.Execute && d2.Clause == "帮我播放这个视频", "2nd stable partial executes once");
+            var d3 = ec.ObservePartial("帮我播放这个视频，然后你帮我盯着画面吧", 1, true, t0.AddMilliseconds(220), cursor);
+            Check(d3.Action == EarlyClauseAction.None, "3rd duplicate partial does not re-execute");
+            var fin = ec.ConsumeFinal("帮我播放这个视频，然后你帮我盯着画面。", 1);
+            Check(fin.WasDispatched && !fin.MustCancelEarly && fin.DispatchedClause == "帮我播放这个视频" &&
+                fin.Remainder == "你帮我盯着画面。", "final strips consumed prefix and preserves tail: '" + fin.Remainder + "'");
+            var finDup = ec.ConsumeFinal("帮我播放这个视频，然后你帮我盯着画面。", 1);
+            Check(!finDup.WasDispatched, "second ConsumeFinal is inert");
+
+            // Revision cancels prep/action and poisons turn
+            var ecRev = new EarlyClauseCoordinator();
+            Check(ecRev.ObservePartial("帮我播放这个视频，然后你帮我盯", 2, true, t0, cursor).Action == EarlyClauseAction.Prepare, "prep before revision");
+            Check(ecRev.ObservePartial("播放……不对，先别播放", 2, true, t0.AddMilliseconds(80), cursor).Action == EarlyClauseAction.Cancel, "revision cancels prep");
+            Check(ecRev.ObservePartial("帮我播放这个视频，然后你帮我盯着画面", 2, true, t0.AddMilliseconds(160), cursor).Action == EarlyClauseAction.None, "poisoned turn never revives");
+
+            // Voiceprint/guide disabled -> never executes early; conditional/irreversible -> never executes early
+            var ecGuard = new EarlyClauseCoordinator();
+            Check(ecGuard.ObservePartial("帮我播放这个视频，然后你帮我盯着画面", 3, false, t0, cursor).Action == EarlyClauseAction.None &&
+                ecGuard.ObservePartial("帮我播放这个视频，然后你帮我盯着画面", 3, false, t0.AddMilliseconds(80), cursor).Action == EarlyClauseAction.None,
+                "voiceprint/guide guard blocks early partial execution");
+            Check(ecGuard.ObservePartial("如果没登录就打开，然后看画面", 4, true, t0, cursor).Action == EarlyClauseAction.None &&
+                ecGuard.ObservePartial("帮我发送消息，然后盯着画面", 5, true, t0, cursor).Action == EarlyClauseAction.None,
+                "conditional and irreversible clauses never early-execute");
+            Check(PlaybackCommand.Parse("帮我播放这个视频") != null &&
+                PlaybackCommand.Parse("帮我播放这个视频").Kind == PlaybackCommand.Mode.Play,
+                "PlaybackCommand recognizes 帮我播放这个视频 as Play");
+
             // 3. Soft-pause vs hard-pause LiveDispatchGate
             var gate = new LiveDispatchGate();
             int gen0 = gate.Generation;

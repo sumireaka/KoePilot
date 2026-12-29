@@ -75,10 +75,15 @@ namespace KoePilot.Windows
             guard.OnMove(20, 0, PointerLease.NowMs);
             Check(!guard.TakeoverPending, "small accidental movement is absorbed");
             guard.OnMove(20, 0, PointerLease.NowMs);
-            Check(guard.TakeoverPending, "deliberate user movement requests takeover");
-            guard.RequestTakeover();
+            Check(guard.TakeoverPending && guard.LastTakeoverSource == TakeoverSource.PointerMove,
+                "deliberate user movement requests takeover with PointerMove source");
+            guard.RequestTakeover(TakeoverSource.Keyboard);
+            Check(guard.LastTakeoverSource == TakeoverSource.Keyboard, "explicit keyboard takeover source");
             guard.ClearTakeover();
-            Check(!guard.TakeoverPending, "takeover can be cleared");
+            Check(!guard.TakeoverPending && guard.LastTakeoverSource == TakeoverSource.None, "takeover and source can be cleared");
+            var tex = new UserTakeoverException(TakeoverSource.PointerClick);
+            Check(tex is InvalidOperationException && tex.TakeoverKind == TakeoverSource.PointerClick &&
+                PanelController.MustStop(tex), "UserTakeoverException preserves MustStop semantics and TakeoverKind");
             guard.HoldKeys(true);
             Check(guard.KeysHeld, "keys held flag");
             guard.HoldKeys(false);

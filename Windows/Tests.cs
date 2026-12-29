@@ -47,6 +47,12 @@ namespace KoePilot.Windows
             if (args.Length == 2 && args[0] == "--guide-fixture") return GuideFixtureTests.Run(args[1]);
             if (args.Length == 1 && args[0] == "--wgc-probe") return WgcProbeTests.Run();
             if (args.Length == 1 && args[0] == "--pointer-probe") return PointerLeaseTests.RunProbe();
+            if (args.Length >= 1 && (args[0] == "--perf-bench" || args[0] == "--perf-bench-live"))
+            {
+                ActionSpeed benchSpeed = ActionSpeed.Balanced;
+                if (args.Length >= 2 && (!Enum.TryParse(args[1], true, out benchSpeed) || !Enum.IsDefined(typeof(ActionSpeed), benchSpeed))) return 2;
+                return args[0] == "--perf-bench-live" ? PerfBenchTests.RunLive(benchSpeed) : PerfBenchTests.RunOffline(benchSpeed);
+            }
             try
             {
                 if (args.Length==2 && args[0]=="--speaker-test") { VoiceprintTests.Evaluate(args[1]); return 0; }

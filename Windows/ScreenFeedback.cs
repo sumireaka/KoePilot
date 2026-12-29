@@ -23,11 +23,11 @@ namespace KoePilot.Windows
 
         // Only read controls here. A slow accessibility provider can't queue
         // actions, hold up the next screenshot or start unbounded workers.
-        static Task<List<UiaControl>> BeginControls(IntPtr hwnd,Rectangle area,string goal,CancellationToken token)
+        static Task<List<UiaControl>> BeginControls(IntPtr hwnd,Rectangle area,string goal,string procName,CancellationToken token)
         {
             if (hwnd==IntPtr.Zero || !controlSlot.Wait(0)) return null;
             return Task.Run(delegate {
-                try { return CollectInteractiveControls(hwnd,area,230,token,goal); }
+                try { return CollectInteractiveControls(hwnd,area,230,token,goal,procName); }
                 catch(Exception) { return new List<UiaControl>(); }
                 finally { controlSlot.Release(); }
             });
@@ -69,7 +69,7 @@ namespace KoePilot.Windows
             ThrowIfTakenOver(token);
             if (GetAsyncKeyState(27)<0) throw new OperationCanceledException();
             if (Modifiers.Any(key=>GetAsyncKeyState(key)<0))
-                throw new InvalidOperationException("检测到手动按键或鼠标操作，已停止。");
+                throw new UserTakeoverException(TakeoverSource.ManualModifier, "检测到手动按键或鼠标操作，已暂停。");
             if (frame==null || !frame.IsFullScreen || frame.CapturedForeground==IntPtr.Zero) return;
             uint pid;
             IntPtr active=Foreground();
@@ -183,7 +183,7 @@ namespace KoePilot.Windows
             GuardAuto(frame,token);
             Point actual;
             if (!GetCursorPos(out actual) || Math.Abs(actual.X-expected.X)>5 || Math.Abs(actual.Y-expected.Y)>5)
-                throw new InvalidOperationException("检测到手动移动了鼠标，已停止。");
+                throw new UserTakeoverException(TakeoverSource.PointerMove, "检测到手动移动了鼠标，已暂停。");
         }
 
         // Borrow the reaction/quiet-window idea from SayHand. Repeated motion in
@@ -204,8 +204,10 @@ namespace KoePilot.Windows
                 this.masked=masked;
                 bool launch=kind=="open_app" || kind=="open_url";
                 bool uiClick=kind=="click" || kind=="click_element" || kind=="double_click" || kind=="right_click" || kind=="key";
+                bool fastUi = speed==ActionSpeed.Fast && !navigation &&
+                    (kind=="click" || kind=="click_element" || kind=="double_click" || kind=="right_click" || kind=="type");
                 first=launch?850:kind=="search"?380:uiClick?210:kind=="scroll"?180:145;
-                quiet=launch?110:kind=="search"?95:uiClick?85:60;
+                quiet=launch?110:kind=="search"?95:fastUi?(kind=="type"?40:50):uiClick?85:60;
                 limit=launch?1100:kind=="search"?700:uiClick?480:360;
                 if (speed==ActionSpeed.Deliberate) quiet+=55;
                 if (navigation)
@@ -281,7 +283,9 @@ namespace KoePilot.Windows
                     while (watch.ElapsedMilliseconds<state.Limit)
                     {
                         int wait=navigation && before.Speed!=ActionSpeed.Deliberate ?
-                            (before.Speed==ActionSpeed.Fast ? 12 : 22) : (samples++==0 ? 30 : 38);
+                            (before.Speed==ActionSpeed.Fast ? 12 : 22) :
+                            (samples++==0 ? (before.Speed==ActionSpeed.Fast ? 16 : 26) :
+                             (before.Speed==ActionSpeed.Fast ? 22 : before.Speed==ActionSpeed.Deliberate ? 38 : 30));
                         if (token.WaitHandle.WaitOne(wait)) token.ThrowIfCancellationRequested();
                         IntPtr active=Foreground();
                         if(active==IntPtr.Zero || IsOwnWindow(active)) return "focus";
