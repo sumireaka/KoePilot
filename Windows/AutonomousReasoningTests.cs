@@ -104,6 +104,15 @@ namespace KoePilot.Windows
             Check(ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.5-flash", ThinkingLevel.Medium) == 0 &&
                 ThinkingPolicy.ThinkingBudgetTokens(Vision.Endpoint("https://example.org/v1"), "qwen3.5-plus", ThinkingLevel.Medium) == 0,
                 "planner budget cap is limited to native DashScope planner models");
+            Check(ThinkingPolicy.IsBoundedPlannerModel("qwen3.5-plus") && ThinkingPolicy.IsBoundedPlannerModel("qwen3.7-plus") &&
+                ThinkingPolicy.IsBoundedPlannerModel("qwen4-max") && !ThinkingPolicy.IsBoundedPlannerModel("qwen3.5-flash"),
+                "bounded planner model recognition");
+            var nativeChat = new Uri("https://dashscope.aliyuncs.com/compatible-mode/v1");
+            Check(Vision.BoundedPlannerThinking(nativeChat, "qwen3.5-plus", ThinkingLevel.Medium) &&
+                !Vision.BoundedPlannerThinking(nativeChat, "qwen3.5-plus", ThinkingLevel.Off) &&
+                !Vision.BoundedPlannerThinking(nativeChat, "qwen3.5-flash", ThinkingLevel.Medium) &&
+                !Vision.BoundedPlannerThinking(Vision.Endpoint("https://example.org/v1"), "qwen3.5-plus", ThinkingLevel.Medium),
+                "bounded planner streaming scope controls JSON-mode omission and extended timeout");
             var options = Vision.ReadObject("{\"enable_thinking\":false,\"max_tokens\":512}");
             Check(ThinkingPolicy.ApplyParameters(options, native, "qwen3.5-plus", ThinkingLevel.Medium) &&
                 (bool)options["enable_thinking"] && (int)options["thinking_budget"] == 384 &&

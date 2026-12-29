@@ -366,10 +366,10 @@ namespace KoePilot.Windows
                 ThinkingLevel level = think
                     ? ThinkingPolicy.PlanningLevel(cfg.DirectorThinking, !focused)
                     : ThinkingLevel.Off;
-                bool bounded = level != ThinkingLevel.Off && endpointReady &&
-                    ThinkingPolicy.SupportsThinking(endpoint, cfg.DirectorModel);
+                bool extendedPlanner = endpointReady &&
+                    Vision.BoundedPlannerThinking(endpoint, cfg.DirectorModel, level);
                 int timeoutMs = budget;
-                if (bounded && (budget == 12000 || budget == 20000))
+                if (extendedPlanner && (budget == 12000 || budget == 20000))
                     timeoutMs = focused ? 24000 : 32000;
                 stop.CancelAfter(timeoutMs);
                 Result = Consult(cfg, jpeg, goal, history, stop.Token, session, level);
@@ -382,13 +382,16 @@ namespace KoePilot.Windows
                 {
                     string directorPrompt = Vision.EffectivePrompt(DirectorPrompt);
                     int budget = OutputTokenBudget.Resolve(level != ThinkingLevel.Off, goal + "\n" + history, null);
+                    Uri chatEndpoint;
+                    bool omitJson = Uri.TryCreate(cfg.DirectorUrl, UriKind.Absolute, out chatEndpoint) &&
+                        Vision.BoundedPlannerThinking(chatEndpoint, cfg.DirectorModel, level);
                     string raw = null;
                     bool fallbackOff = false;
                     try
                     {
                         raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
                             goal, history, directorPrompt, token, level, session, null, null, null, budget,
-                            CoordinateSpace.Norm1000, null, true).ConfigureAwait(false);
+                            CoordinateSpace.Norm1000, null, true, omitJson).ConfigureAwait(false);
                     }
                     catch (Vision.HttpRejectedException ex)
                     {
@@ -632,6 +635,7 @@ namespace KoePilot.Windows
             }
             bool reviewing = stages.Count > 0;
             bool parallel = reviewing || unchanged || hasObstacle || RequiresPlan(goal);
+            bool routineThink = reviewing && !hasObstacle && stallCount == 0;
             string note = (hasObstacle ? "上一步执行受阻（" + currentObstacle + "）。请改换其他可行路径推进，避免重复失败方式。" : "") +
                 (unchanged ? (hasObstacle ? "\n" : "") + "画面与上次几乎没有变化。先核实结果，避免重复同一操作。" : "");
             string history = context + "\n" + note + "\n" + StageContext();
@@ -639,7 +643,7 @@ namespace KoePilot.Windows
             Consultation slow = null;
             try
             {
-                if (parallel && pendingPlan == null) slow = Start(frame, goal, history, token);
+                if (parallel && pendingPlan == null) slow = Start(frame, goal, history, token, true, routineThink);
                 Decision fast = await Locate(frame, goal, context, guide, token, Direction() + (note.Length > 0 ? "\n" + note : ""), useGrounding, parallel ? null : batch).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 bool asked = fast.Action.Kind == "ask", done = fast.Action.Kind == "done";
@@ -683,7 +687,7 @@ namespace KoePilot.Windows
                 }
 
                 if (slow == null)
-                    slow = Start(frame, goal, history + (asked ? "\n快脑提问 " : "\n快脑完成声明 ") + fast.Message, token);
+                    slow = Start(frame, goal, history + (asked ? "\n快脑提问 " : "\n快脑完成声明 ") + fast.Message, token, true, routineThink);
                 Report("慢脑核验目标与当前画面");
                 var advice = await slow.Result.ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();

@@ -388,7 +388,7 @@ namespace KoePilot.Windows
             ThinkingLevel thinking = ThinkingLevel.Off, SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
             string[] extraImageLabels = null, int? maxTokens = null,
             CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null,
-            bool allowThinkRescue = true)
+            bool allowThinkRescue = true, bool omitJsonFormat = false)
         {
             token.ThrowIfCancellationRequested();
             Uri url = Endpoint(endpoint);
@@ -408,7 +408,7 @@ namespace KoePilot.Windows
             }
             string key = CheckedKey(apiKey);
             string cleanModel = model.Trim();
-            bool sendJsonFormat = !LocalHost(url);
+            bool sendJsonFormat = !LocalHost(url) && !omitJsonFormat;
             bool stream = StreamEnabled(url, cleanModel);
             object[] baseMessages = BuildChatRequestMessages(url, cleanModel, jpeg, instruction, context, prompt,
                 session, earlierImages, extraImageLabels, coordSpace, previousImage);
@@ -425,6 +425,15 @@ namespace KoePilot.Windows
             return key;
         }
 
+        // Native DashScope planner models reject JSON response_format while
+        // reasoning (PR #5 removed it proactively); only those streaming calls
+        // get the proactive omission and the extended planner timeout.
+        internal static bool BoundedPlannerThinking(Uri url, string model, ThinkingLevel level)
+        {
+            return level != ThinkingLevel.Off && StreamEnabled(url, model) &&
+                ThinkingPolicy.ThinkingBudgetTokens(url, model, level) > 0;
+        }
+
         // No frame, history, KV prefix or batch. Ordinary visual calls still require a valid image.
         internal static Task<string> PlanGoalAsync(Preferences prefs, string goal, string choices, CancellationToken token)
         {
@@ -434,7 +443,9 @@ namespace KoePilot.Windows
             string model = (dual ? prefs.DirectorModel : prefs.Model) ?? "";
             string key = CheckedKey(dual ? prefs.DirectorKey : prefs.Key);
             if (String.IsNullOrWhiteSpace(model) || model.Length > 256) throw new ArgumentException("请填写规划模型 ID。");
-            ThinkingLevel level = dual
+            // Keep rc.6's bounded planner thinking for single-brain setups whose
+            // configured model is one of the native planner models as well.
+            ThinkingLevel level = dual || ThinkingPolicy.IsBoundedPlannerModel(model)
                 ? ThinkingPolicy.PlanningLevel(prefs.DirectorThinking, DualBrain.RequiresPlan(goal))
                 : ThinkingLevel.Off;
             return TextChatAsync(endpoint, model.Trim(), key, goal, choices, EffectivePrompt(GoalStart.Prompt),
@@ -466,8 +477,9 @@ namespace KoePilot.Windows
             CostLedger.Current.CheckBudget();
             object[] messages = BuildChatRequestMessages(endpoint, model, null, instruction, context, prompt,
                 null, null, null, CoordinateSpace.Norm1000, null);
-            bool sendJson = jsonObject && !LocalHost(endpoint);
             bool stream = StreamEnabled(endpoint, model);
+            bool sendJson = jsonObject && !LocalHost(endpoint) &&
+                !BoundedPlannerThinking(endpoint, model, thinking);
             string seed = instruction + "\n" + (context ?? "");
             if (thinking != ThinkingLevel.Off)
             {
@@ -639,6 +651,15 @@ namespace KoePilot.Windows
                                             token, batch, maxTokens, includeEffortWithObject, false, enableSearch).ConfigureAwait(false);
                                     }
                                     throw new HttpRejectedException(code, ServiceError(code).Message);
+                                }
+                                if (limited == null && enableSearch && (code == 400 || code == 422))
+                                {
+                                    // Match PR #5: if web augmentation is rejected, retry
+                                    // the same completion once without search options.
+                                    response.Dispose();
+                                    CostLedger.Current.CheckBudget();
+                                    return await SendChatOnceAsync(url, model, key, messages, thinking, false, false,
+                                        token, batch, maxTokens, includeEffortWithObject, omitThinking, false).ConfigureAwait(false);
                                 }
                                 if (limited == null && (stream || sendJsonFormat) && (code == 400 || code == 422))
                                 {

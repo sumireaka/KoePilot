@@ -122,14 +122,19 @@ namespace KoePilot.Windows
             @"^qwen(?:3\.[567]-plus|4-max)(?:-\d{4}-\d\d-\d\d)?$",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+        internal static bool IsBoundedPlannerModel(string rawModelId)
+        {
+            return BoundedPlanner.IsMatch(ModelLeaf(rawModelId));
+        }
+
         // Hard cap on hidden reasoning tokens for the native DashScope planner
         // models. Measured: uncapped planning of qwen3.5-plus timed out at 30 s.
         internal static int ThinkingBudgetTokens(Uri url, string rawModelId, ThinkingLevel level)
         {
             if (level == ThinkingLevel.Off || url == null ||
                 !url.Host.ToLowerInvariant().EndsWith("aliyuncs.com", StringComparison.Ordinal)) return 0;
+            if (!IsBoundedPlannerModel(rawModelId)) return 0;
             string leaf = ModelLeaf(rawModelId);
-            if (!BoundedPlanner.IsMatch(leaf)) return 0;
             int tier = level == ThinkingLevel.Low ? 0 : level == ThinkingLevel.Medium ? 1 : 2;
             if (leaf.StartsWith("qwen3.5-plus", StringComparison.Ordinal)) return new[] { 96, 384, 576 }[tier];
             if (leaf.StartsWith("qwen4-max", StringComparison.Ordinal)) return new[] { 128, 768, 1024 }[tier];

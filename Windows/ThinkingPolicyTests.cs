@@ -34,6 +34,7 @@ namespace KoePilot.Windows
             TestThinkingObjectEffortFallback();
             TestDirectorThinkingAndFallback();
             TestPostBurstReflectionThinkingObjectAndRescue();
+            TestPlanGoalThinking();
             TestPreferencesDirectorThinkingPersistence();
             Console.WriteLine("ThinkingPolicy: multi-vendor params, stream CoT capture, Think Rescue, Director CoT + fallbacks passed.");
         }
@@ -557,6 +558,27 @@ namespace KoePilot.Windows
                     "reflection rescue sent ThinkingObject disabled + tail");
             }
             finally { server.Stop(); }
+        }
+
+        static void TestPlanGoalThinking()
+        {
+            using (var server = new DualBrainTests.MockChatServer())
+            {
+                var prefs = new Preferences { Url = server.Url, Model = "qwen3.5-plus", Key = "k", DualEnabled = false };
+                server.Enqueue("{\"app\":\"浏览器\",\"plan\":\"先查天气再安排\"}");
+                string deep = Vision.PlanGoalAsync(prefs, DualBrainTests.Job, "可用应用：浏览器", CancellationToken.None).GetAwaiter().GetResult();
+                Check(deep.Contains("先查天气") && server.Calls == 1 &&
+                    server.LastBody.Contains("\"enable_thinking\":true") &&
+                    server.LastBody.Contains("\"reasoning_effort\":\"medium\""),
+                    "single-brain planner keeps configured deep thinking");
+
+                server.Enqueue("你好");
+                string light = Vision.PlanGoalAsync(prefs, "你好", "可用应用：浏览器", CancellationToken.None).GetAwaiter().GetResult();
+                Check(light.Contains("你好") && server.Calls == 2 &&
+                    server.LastBody.Contains("\"enable_thinking\":true") &&
+                    server.LastBody.Contains("\"reasoning_effort\":\"low\""),
+                    "single-brain planner uses light thinking for simple goals");
+            }
         }
 
         static void TestPreferencesDirectorThinkingPersistence()
