@@ -89,23 +89,25 @@ namespace KoePilot.Windows
             waiting.NeedsGoalDetail = false;
             Check(GoalStart.WithDetail(waiting, "从北京出发", now) == "", "unrelated question");
             var native = Vision.Endpoint(QwenQuickStart.VisionUrl);
-            Check(Vision.SupportsPlanThinking(native, "qwen3.5-plus") && Vision.SupportsPlanThinking(native, "qwen4-max")
-                && !Vision.SupportsPlanThinking(native, "qwen3.5-flash") &&
-                !Vision.SupportsPlanThinking(Vision.Endpoint("https://example.org/v1"), "qwen3.5-plus"), "provider-specific planning");
-            var options = Vision.ReadObject("{\"enable_thinking\":false,\"response_format\":{},\"max_tokens\":512}");
-            Vision.ConfigurePlanThinking(options);
-            Check((bool)options["enable_thinking"] && (int)options["thinking_budget"] == 768 &&
-                !options.ContainsKey("response_format") && (int)options["max_tokens"] >= 1536, "bounded reasoning request");
-            Vision.ConfigurePlanThinking(options, "qwen3.5-plus");
-            Check((int)options["thinking_budget"] == 384, "qwen3.5-plus uses lower thinking budget to avoid timeouts");
-            Vision.ConfigurePlanThinking(options, "qwen3.7-plus");
-            Check((int)options["thinking_budget"] == 512, "qwen3.7-plus uses balanced thinking budget");
-            Vision.ConfigurePlanThinking(options, "qwen4-max");
-            Check((int)options["thinking_budget"] == 768, "qwen4-max keeps full 768 thinking budget");
-            Vision.ConfigurePlanThinking(options, "qwen4-max", focused: true);
-            Check((int)options["thinking_budget"] == 128, "qwen4-max focused continuous CoT budget");
-            Vision.ConfigurePlanThinking(options, "qwen3.5-plus", focused: true);
-            Check((int)options["thinking_budget"] == 96, "qwen3.5-plus focused continuous CoT budget");
+            Check(ThinkingPolicy.PlanningLevel(ThinkingLevel.Medium, true) == ThinkingLevel.Medium &&
+                ThinkingPolicy.PlanningLevel(ThinkingLevel.Medium, false) == ThinkingLevel.Low &&
+                ThinkingPolicy.PlanningLevel(ThinkingLevel.High, false) == ThinkingLevel.Low &&
+                ThinkingPolicy.PlanningLevel(ThinkingLevel.Off, true) == ThinkingLevel.Off,
+                "planning maps deep/light calls to configured/low and honors Off");
+            Check(ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.5-plus", ThinkingLevel.Medium) == 384 &&
+                ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.5-plus", ThinkingLevel.Low) == 96 &&
+                ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.7-plus", ThinkingLevel.Medium) == 512 &&
+                ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.7-plus", ThinkingLevel.Low) == 128 &&
+                ThinkingPolicy.ThinkingBudgetTokens(native, "qwen4-max", ThinkingLevel.Medium) == 768 &&
+                ThinkingPolicy.ThinkingBudgetTokens(native, "qwen4-max", ThinkingLevel.Low) == 128,
+                "bounded planner budgets match rc.6 deep/light tiers");
+            Check(ThinkingPolicy.ThinkingBudgetTokens(native, "qwen3.5-flash", ThinkingLevel.Medium) == 0 &&
+                ThinkingPolicy.ThinkingBudgetTokens(Vision.Endpoint("https://example.org/v1"), "qwen3.5-plus", ThinkingLevel.Medium) == 0,
+                "planner budget cap is limited to native DashScope planner models");
+            var options = Vision.ReadObject("{\"enable_thinking\":false,\"max_tokens\":512}");
+            Check(ThinkingPolicy.ApplyParameters(options, native, "qwen3.5-plus", ThinkingLevel.Medium) &&
+                (bool)options["enable_thinking"] && (int)options["thinking_budget"] == 384 &&
+                Object.Equals(options["reasoning_effort"], "medium"), "unified thinking policy carries planner budget");
 
             // Continuous reasoning state, environment grounding, read-only AgentTools and Jarvis GoalStart schemas.
             string envLine = EnvironmentContext.Build(new DateTimeOffset(2026, 12, 29, 21, 0, 0, TimeSpan.FromHours(8)), "Chrome");

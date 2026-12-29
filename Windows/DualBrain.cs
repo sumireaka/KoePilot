@@ -70,7 +70,8 @@ namespace KoePilot.Windows
             obstacleNote = "";
         }
 
-        public DualBrain(Preferences prefs) : this(prefs, 12000) { }
+        public DualBrain(Preferences prefs)
+            : this(prefs, prefs != null && prefs.DirectorThinking != ThinkingLevel.Off ? 20000 : 12000) { }
 
         internal DualBrain(Preferences prefs, int budgetMilliseconds)
         {
@@ -353,25 +354,53 @@ namespace KoePilot.Windows
 
             public Consultation(Preferences cfg, byte[] jpeg, string goal, string history, int budget,
                 CancellationToken cancellation, CancellationToken lifetime, SharedVisionKVSession session = null,
-                bool think = false, bool focused = false)
+                bool think = true, bool focused = false)
             {
                 stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime);
                 Uri endpoint;
-                bool bounded = think && Uri.TryCreate(cfg.DirectorUrl, UriKind.Absolute, out endpoint) &&
-                    Vision.SupportsPlanThinking(endpoint, cfg.DirectorModel);
-                int timeoutMs = bounded && budget == 12000 ? (focused ? 24000 : 32000) : budget;
+                bool endpointReady = Uri.TryCreate(cfg.DirectorUrl, UriKind.Absolute, out endpoint);
+                // A configured thinking level drives deep calls; routine supervision
+                // uses the light tier, and retries/worker reviews use Off. The new
+                // planner can therefore keep continuous low-cost CoT on every step,
+                // while the first plan and obstacles get the configured deep budget.
+                ThinkingLevel level = think
+                    ? ThinkingPolicy.PlanningLevel(cfg.DirectorThinking, !focused)
+                    : ThinkingLevel.Off;
+                bool bounded = level != ThinkingLevel.Off && endpointReady &&
+                    ThinkingPolicy.SupportsThinking(endpoint, cfg.DirectorModel);
+                int timeoutMs = budget;
+                if (bounded && (budget == 12000 || budget == 20000))
+                    timeoutMs = focused ? 24000 : 32000;
                 stop.CancelAfter(timeoutMs);
-                Result = Consult(cfg, jpeg, goal, history, stop.Token, session, bounded, focused);
+                Result = Consult(cfg, jpeg, goal, history, stop.Token, session, level);
             }
 
             async Task<Advice> Consult(Preferences cfg, byte[] jpeg, string goal, string history, CancellationToken token,
-                SharedVisionKVSession session, bool think, bool focused)
+                SharedVisionKVSession session, ThinkingLevel level)
             {
                 try
                 {
                     string directorPrompt = Vision.EffectivePrompt(DirectorPrompt);
-                    string raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
-                        goal, history, directorPrompt, token, true, session, planThinking: think, focusedThinking: focused).ConfigureAwait(false);
+                    int budget = OutputTokenBudget.Resolve(level != ThinkingLevel.Off, goal + "\n" + history, null);
+                    string raw = null;
+                    bool fallbackOff = false;
+                    try
+                    {
+                        raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
+                            goal, history, directorPrompt, token, level, session, null, null, null, budget,
+                            CoordinateSpace.Norm1000, null, true).ConfigureAwait(false);
+                    }
+                    catch (Vision.HttpRejectedException ex)
+                    {
+                        if (level == ThinkingLevel.Off || (ex.StatusCode != 400 && ex.StatusCode != 422)) throw;
+                        fallbackOff = true;
+                    }
+                    if (fallbackOff)
+                    {
+                        raw = await Vision.ChatAsync(cfg.DirectorUrl, cfg.DirectorModel, cfg.DirectorKey, jpeg,
+                            goal, history, directorPrompt, token, ThinkingLevel.Off, session, null, null, null,
+                            OutputTokenBudget.StandardFast, CoordinateSpace.Norm1000, null, true).ConfigureAwait(false);
+                    }
                     token.ThrowIfCancellationRequested();
                     var advice = Parse(raw);
                     if (session != null)
@@ -895,7 +924,7 @@ namespace KoePilot.Windows
             return Finish(status, step);
         }
 
-        Consultation Start(DesktopFrame frame, string goal, string history, CancellationToken token, bool think = false, bool focused = false)
+        Consultation Start(DesktopFrame frame, string goal, string history, CancellationToken token, bool think = true, bool focused = false)
         {
             return new Consultation(settings, frame.Jpeg, goal, history, directorBudget, token, lifetime.Token, directorSession, think, focused);
         }

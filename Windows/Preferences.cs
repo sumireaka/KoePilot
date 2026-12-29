@@ -25,6 +25,7 @@ namespace KoePilot.Windows
         public string GroundingUrl = "", GroundingModel = "", GroundingKey = "";
         public CoordinateSpace GroundingCoordinateSpace = CoordinateSpace.Norm1000;
         public string DirectorUrl = "", DirectorModel = "", DirectorKey = "";
+        public ThinkingLevel DirectorThinking = ThinkingLevel.Medium;
         public string LiveUrl = "", LiveModel = "", LiveKey = "", LiveVoice = "";
         public bool IndependentAsr = true;
         public int LiveSilenceMs = StreamingAsr.DefaultSilenceMs;
@@ -35,6 +36,7 @@ namespace KoePilot.Windows
             LiveSilenceMs = StreamingAsr.Silence(LiveSilenceMs);
             if (!Enum.IsDefined(typeof(CoordinateSpace), CoordinateSpace)) CoordinateSpace = CoordinateSpace.Norm1000;
             if (!Enum.IsDefined(typeof(CoordinateSpace), GroundingCoordinateSpace)) GroundingCoordinateSpace = CoordinateSpace.Norm1000;
+            if (!Enum.IsDefined(typeof(ThinkingLevel), DirectorThinking)) DirectorThinking = ThinkingLevel.Medium;
             Name = (Name ?? "").Trim();
             Url = (Url ?? "").Trim();
             Model = (Model ?? "").Trim();
@@ -63,6 +65,7 @@ namespace KoePilot.Windows
                 GroundingUrl = p.GroundingUrl, GroundingModel = p.GroundingModel, GroundingKey = p.GroundingKey,
                 GroundingCoordinateSpace = p.GroundingCoordinateSpace,
                 DirectorUrl = p.DirectorUrl, DirectorModel = p.DirectorModel, DirectorKey = p.DirectorKey,
+                DirectorThinking = p.DirectorThinking,
                 LiveUrl = p.LiveUrl, LiveModel = p.LiveModel, LiveKey = p.LiveKey, LiveVoice = p.LiveVoice,
                 DualEnabled = p.DualEnabled, LiveOpenAI = p.LiveOpenAI, LiveScreen = p.LiveScreen,
                 IndependentAsr = p.IndependentAsr, LiveSilenceMs = p.LiveSilenceMs,
@@ -79,6 +82,7 @@ namespace KoePilot.Windows
             p.GroundingUrl = GroundingUrl; p.GroundingModel = GroundingModel; p.GroundingKey = GroundingKey;
             p.GroundingCoordinateSpace = GroundingCoordinateSpace;
             p.DirectorUrl = DirectorUrl; p.DirectorModel = DirectorModel; p.DirectorKey = DirectorKey;
+            p.DirectorThinking = DirectorThinking;
             p.LiveUrl = LiveUrl; p.LiveModel = LiveModel; p.LiveKey = LiveKey; p.LiveVoice = LiveVoice;
             p.DualEnabled = DualEnabled; p.LiveOpenAI = LiveOpenAI; p.LiveScreen = LiveScreen;
             p.IndependentAsr = IndependentAsr; p.LiveSilenceMs = LiveSilenceMs;
@@ -95,6 +99,7 @@ namespace KoePilot.Windows
         public string GroundingUrl = "", GroundingModel = "", GroundingKey = "";
         public CoordinateSpace GroundingCoordinateSpace = CoordinateSpace.Norm1000;
         public string DirectorUrl = "", DirectorModel = "", DirectorKey = "";
+        public ThinkingLevel DirectorThinking = ThinkingLevel.Medium;
         public string LiveUrl = "", LiveModel = "", LiveKey = "", LiveVoice = "";
         public bool IndependentAsr = true;
         public int LiveSilenceMs = StreamingAsr.DefaultSilenceMs;
@@ -174,6 +179,7 @@ namespace KoePilot.Windows
             if (!Enum.IsDefined(typeof(ActionSpeed), ActionSpeed)) ActionSpeed = ActionSpeed.Balanced;
             if (!Enum.IsDefined(typeof(CoordinateSpace), CoordinateSpace)) CoordinateSpace = CoordinateSpace.Norm1000;
             if (!Enum.IsDefined(typeof(CoordinateSpace), GroundingCoordinateSpace)) GroundingCoordinateSpace = CoordinateSpace.Norm1000;
+            if (!Enum.IsDefined(typeof(ThinkingLevel), DirectorThinking)) DirectorThinking = ThinkingLevel.Medium;
             if (OtherProfiles == null) OtherProfiles = new List<ModelProfile>();
             foreach (var p in OtherProfiles) if (p != null) p.Normalize();
             OtherProfiles.RemoveAll(p => p == null || String.IsNullOrEmpty(p.Name));

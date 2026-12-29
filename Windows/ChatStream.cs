@@ -53,7 +53,7 @@ namespace KoePilot.Windows
         {
             var utf8=new UTF8Encoding(false,true);
             var buffer=new byte[4096];
-            var response=new StringBuilder();
+            var splitter=new ThinkStreamSplitter();
             var data=new StringBuilder();
             int total=0;
             bool finished=false;
@@ -122,27 +122,29 @@ namespace KoePilot.Windows
                             if(eventData.Trim()=="[DONE]")
                             {
                                 token.ThrowIfCancellationRequested();
-                                if(finished) return SynthesizedReply(response,usage);
+                                if(finished) return SynthesizedReply(splitter.VisibleText,usage);
                                 throw Invalid();
                             }
                             Dictionary<string,object> chunkUsage;
                             bool chunkFinished;
-                            int startContent=response.Length;
-                            AppendDelta(eventData,response,out chunkUsage,out chunkFinished,usedBudget);
-                            if (finished && (chunkFinished || response.Length!=startContent)) throw Invalid();
-                            if (batch!=null && response.Length>startContent)
-                                batch.Feed(response.ToString(startContent,response.Length-startContent));
+                            int startVisible=splitter.VisibleLength;
+                            int startReasoning=splitter.ReasoningLength;
+                            AppendDelta(eventData,splitter,out chunkUsage,out chunkFinished,usedBudget);
+                            if (finished && (chunkFinished || splitter.VisibleLength!=startVisible || splitter.ReasoningLength!=startReasoning))
+                                throw Invalid();
+                            if (batch!=null && splitter.VisibleLength>startVisible)
+                                batch.Feed(splitter.VisibleSlice(startVisible));
                             if(chunkUsage!=null) usage=chunkUsage;
                             if(chunkFinished) finished=true;
                             if(finished && (usage!=null || !waitForUsage))
-                                return SynthesizedReply(response,usage);
+                                return SynthesizedReply(splitter.VisibleText,usage);
                         }
                     }
                     line.Write(buffer,start,n-start);
                 }
                 if (sse)
                 {
-                    if(finished) return SynthesizedReply(response,usage);
+                    if(finished) return SynthesizedReply(splitter.VisibleText,usage);
                     throw Invalid();
                 }
                 return utf8.GetString(line.GetBuffer(),0,(int)line.Length);
@@ -155,18 +157,18 @@ namespace KoePilot.Windows
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
         }
 
-        static string SynthesizedReply(StringBuilder response,Dictionary<string,object> usage)
+        static string SynthesizedReply(string content,Dictionary<string,object> usage)
         {
             if(usage!=null)
                 return Json().Serialize(new {choices=new[] {
-                    new {finish_reason="stop",message=new {content=response.ToString()}}
+                    new {finish_reason="stop",message=new {content=content}}
                 }, usage=usage});
             return Json().Serialize(new {choices=new[] {
-                new {finish_reason="stop",message=new {content=response.ToString()}}
+                new {finish_reason="stop",message=new {content=content}}
             }});
         }
 
-        static void AppendDelta(string data,StringBuilder response,out Dictionary<string,object> usage,out bool finished,int usedBudget=OutputTokenBudget.StandardFast)
+        static void AppendDelta(string data,ThinkStreamSplitter splitter,out Dictionary<string,object> usage,out bool finished,int usedBudget=OutputTokenBudget.StandardFast)
         {
             usage=null;
             finished=false;
@@ -176,7 +178,10 @@ namespace KoePilot.Windows
                 string errStr = Convert.ToString(chunk["error"]) ?? "";
                 if (errStr.IndexOf("max_output_tokens", StringComparison.OrdinalIgnoreCase) >= 0 ||
                     errStr.IndexOf("max_tokens", StringComparison.OrdinalIgnoreCase) >= 0)
-                    throw new OutputTruncatedException("max_output_tokens", usedBudget);
+                {
+                    splitter.Finish();
+                    throw new OutputTruncatedException("max_output_tokens", usedBudget, splitter.ReasoningText, splitter.VisibleText);
+                }
                 throw Invalid();
             }
             object usageValue;
@@ -201,16 +206,28 @@ namespace KoePilot.Windows
             foreach(var key in new[]{"function_call","refusal"})
                 if(delta.TryGetValue(key,out value) && value!=null) throw Invalid();
             if (delta.TryGetValue("role",out value) && value!=null && !Object.Equals(value,"assistant")) throw Invalid();
+            foreach(var rKey in new[]{"reasoning_content","reasoning","reasoning_text"})
+            {
+                if (delta.TryGetValue(rKey,out value) && value is string)
+                    splitter.AppendReasoning((string)value);
+            }
             if (delta.TryGetValue("content",out value) && value!=null)
             {
                 if (!(value is string)) throw Invalid();
-                response.Append((string)value);
-                if(response.Length>65536) throw Invalid();
+                splitter.FeedContent((string)value);
+                if(splitter.VisibleLength>65536) throw Invalid();
             }
             if (!choice.TryGetValue("finish_reason",out value) || value==null) return;
+            splitter.Finish();
             if (Object.Equals(value,"length") || Object.Equals(value,"max_output_tokens"))
-                throw new OutputTruncatedException(Convert.ToString(value), usedBudget);
-            if (!Object.Equals(value,"stop") || response.Length==0) throw Invalid();
+                throw new OutputTruncatedException(Convert.ToString(value), usedBudget, splitter.ReasoningText, splitter.VisibleText);
+            if (!Object.Equals(value,"stop")) throw Invalid();
+            if (splitter.VisibleText.Trim().Length==0)
+            {
+                if (splitter.ReasoningText.Trim().Length>0)
+                    throw new OutputTruncatedException("empty_after_reasoning", usedBudget, splitter.ReasoningText, "");
+                throw Invalid();
+            }
             finished=true;
         }
     }

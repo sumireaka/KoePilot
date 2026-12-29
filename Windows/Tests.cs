@@ -64,6 +64,7 @@ namespace KoePilot.Windows
                 if (args.Length == 1 && args[0] == "--media-probe") return PlaybackTests.Probe();
                 CoreTests.Run();
                 VisionTests.Run();
+                ThinkingPolicyTests.Run();
                 ChatStreamTests.Run();
                 LongHorizonTests.RunUnit();
                 CostLedgerTests.Run();
@@ -272,6 +273,9 @@ namespace KoePilot.Windows
                     // Brain tab + CopyFast + secret wiping on DirectorUrl change
                     ((RadioButton)view.FindName("BrainTab")).IsChecked = true;
                     Check(((StackPanel)view.FindName("BrainPage")).Visibility == Visibility.Visible, "BrainPage hidden");
+                    var dirThink = view.FindName("DirectorThinking") as ComboBox;
+                    Check(dirThink != null && dirThink.Items.Count == 4 && dirThink.SelectedIndex == (int)ThinkingLevel.Medium,
+                        "DirectorThinking picker missing or wrong default");
                     ((Button)view.FindName("CopyFast")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(((TextBox)view.FindName("DirectorUrl")).Text == "http://localhost:8000/v1", "CopyFast URL failed");
                     Check(((TextBox)view.FindName("DirectorModel")).Text == "fast-vision", "CopyFast model failed");
