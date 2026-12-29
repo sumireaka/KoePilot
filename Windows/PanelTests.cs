@@ -488,6 +488,20 @@ namespace KoePilot.Windows
                             await Task.Delay(120);
                             if (((Border)view.FindName("SettingsRoot")).Visibility != Visibility.Visible)
                                 throw new Exception("SettingsRoot did not open.");
+                            if (!((PasswordBox)view.FindName("QuickKey")).IsVisible || ((TextBox)view.FindName("LiveUrl")).IsVisible)
+                                throw new Exception("Settings must open on the key-only page.");
+                            Click(view, "Advanced");
+                            view.UpdateLayout();
+                            var liveChoice = (ComboBox)view.FindName("LiveChoice");
+                            var editor = (TextBox)liveChoice.Template.FindName("PART_EditableTextBox", liveChoice);
+                            if (!liveChoice.IsVisible || editor == null || editor.Text != "local-omni")
+                                throw new Exception("Current realtime model was not shown in the editable picker.");
+                            editor.Text = "local-omni-edited";
+                            await Task.Delay(40);
+                            Click(view, "MoreSettings");
+                            view.UpdateLayout();
+                            if (((TextBox)view.FindName("LiveModel")).Text != "local-omni-edited")
+                                throw new Exception("Model typed into the editable picker did not reach detailed settings.");
                             int samples=0;
                             controller.SampleOwner=token=>{
                                 var v=new float[192]; v[0]=1; samples++;
@@ -519,6 +533,8 @@ namespace KoePilot.Windows
                             Click(view, "Save");
                             await Task.Delay(120);
                             var saved = Preferences.Read(path);
+                            if (saved.LiveModel != "local-omni-edited" || saved.Model != "local-model" || !saved.DualEnabled)
+                                throw new Exception("Editing the realtime model changed the other model settings.");
                             if (saved.ActionSpeed != ActionSpeed.Fast) throw new Exception("Action speed was not saved.");
                             if (saved.LiveSilenceMs != 1200 || saved.IndependentAsr) throw new Exception("ASR settings not saved.");
                             if (saved.CustomInstructions != "回答保持简短；操作后多核对一眼。" ||

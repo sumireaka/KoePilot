@@ -25,6 +25,13 @@ namespace KoePilot.Windows
             if (args.Length == 1 && args[0] == "--browser-test") return BrowserFixtureTests.Run();
             if (args.Length == 1 && args[0] == "--player-test") return PlayerFixtureTests.Run();
             if (args.Length == 1 && args[0] == "--panel-test") return PanelTests.Run();
+            if (args.Length == 1 && args[0] == "--settings-test")
+            {
+                var ui = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                try { SimpleSettingsTests.Run(); return 0; }
+                catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+                finally { ui.Shutdown(); }
+            }
             if (args.Length == 1 && args[0] == "--horizon-test") return LongHorizonTests.RunLoop();
             if (args.Length == 1 && args[0] == "--steer-test") return VoiceSteerTests.Run(null);
             if (args.Length == 2 && args[0] == "--notepad-steer-test") return VoiceSteerTests.Run(args[1]);
@@ -182,6 +189,7 @@ namespace KoePilot.Windows
                 AutonomousReasoningTests.Run();
 
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                SimpleSettingsTests.Run();
                 using (var controller = new PanelController())
                 {
                     var view = controller.View;
@@ -203,12 +211,16 @@ namespace KoePilot.Windows
                     ((Button)view.FindName("CloseLauncher")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(((Border)view.FindName("LauncherBar")).Visibility == Visibility.Collapsed, "LauncherBar did not collapse");
 
-                    // Open Settings (LiveTab is primary tab)
+                    // A single key is enough. Full service settings stay reachable.
                     controller.Configure();
+                    Render(view, render ? "SettingsSimple" : null);
+                    ((Button)view.FindName("Advanced")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Render(view, render ? "SettingsModels" : null);
+                    ((Button)view.FindName("MoreSettings")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Check(view.FindName("EnrollOwner") is Button && view.FindName("ClearOwner") is Button &&
                         !String.IsNullOrWhiteSpace(((TextBlock)view.FindName("OwnerState")).Text), "voiceprint management UI");
                     Check(((Border)view.FindName("SettingsRoot")).Visibility == Visibility.Visible, "SettingsRoot hidden");
-                    Check(((StackPanel)view.FindName("LivePage")).Visibility == Visibility.Visible, "LivePage should be default settings tab");
+                    Check(((StackPanel)view.FindName("LivePage")).Visibility == Visibility.Visible, "LivePage should open in detailed settings");
                     Check(((CheckBox)view.FindName("LiveScreen")).IsChecked == false, "LiveScreen should default to false");
                     Check(((CheckBox)view.FindName("SpeakReplies")).IsChecked == false, "SpeakReplies should default to false (text-only replies)");
                     Check(((CheckBox)view.FindName("GuideMode")).IsChecked == false, "GuideMode should default to false");
@@ -216,7 +228,7 @@ namespace KoePilot.Windows
                     var pace = view.FindName("ActionSpeed") as ComboBox;
                     Check(pace != null && pace.Items.Count == 3, "missing three action speeds");
                     Check(view.FindName("CopyFastToLive") is Button, "live key reuse button missing");
-                    Check(view.FindName("QwenQuickStart") is Button && view.FindName("CheckQuickConnection") is Button &&
+                    Check(view.FindName("QuickKey") is PasswordBox && view.FindName("CheckQuickConnection") is Button &&
                         view.FindName("LiveBudget") is TextBox && view.FindName("LiveMaxMinutes") is TextBox, "live onboarding and budget controls missing");
                     Check(view.FindName("HistoryList") is ListBox && view.FindName("ClearHistory") is Button,
                         "Run history workbench controls are missing");

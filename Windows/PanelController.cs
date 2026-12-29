@@ -227,7 +227,7 @@ namespace KoePilot.Windows
             Btn("StopOrHide").Click += delegate { OnStopOrHideClick(); };
             Btn("Start").Click += delegate { SubmitLauncher(); };
             Btn("CloseLauncher").Click += delegate { CloseLauncher(); };
-            Btn("SetupButton").Click += delegate { Configure(prefs.LiveReady() ? "VisionTab" : "LiveTab"); };
+            Btn("SetupButton").Click += delegate { Configure(); };
             Btn("PauseAuto").Click += delegate { ToggleAutoPause(); };
             Btn("Interrupt").Click += delegate { InterruptLive(); };
 
@@ -250,7 +250,7 @@ namespace KoePilot.Windows
             Btn("CopyFastToGrounding").Click += delegate { CopyFastToGrounding(); };
             Btn("CopyFastToVoice").Click += delegate { CopyFastToVoice(); };
             Btn("CopyFastToLive").Click += delegate { CopyFastToLiveKey(); };
-            Btn("QwenQuickStart").Click += delegate { ApplyQwenQuickStart(); };
+            BindSimpleSettings();
             Btn("CheckQuickConnection").Click += delegate { CheckQuickConnectionAsync(); };
             Btn("NewProfile").Click += delegate { CreateNewProfile(false); };
             Btn("CopyProfile").Click += delegate { CreateNewProfile(true); };
@@ -388,7 +388,7 @@ namespace KoePilot.Windows
             }
             Render(Stage.Hud);
             if (!prefs.LiveReady() && !prefs.Ready())
-                ShowBubble("请先配置实时语音与视觉模型，完成后即可随时语音操控电脑。", false);
+                ShowBubble("点齿轮，填一个百炼 API Key 即可开始。", false);
             ShowHudOnly();
             if (settingsFile == null && keys != null && (!keys.Registered || !keys.VoiceRegistered))
             {
@@ -772,6 +772,7 @@ namespace KoePilot.Windows
 
         void HidePanel()
         {
+            if (stage == Stage.Settings) CloseSettings();
             launcherOpen = false;
             EndLive("", false);
             StopAutoTask("");
@@ -982,7 +983,7 @@ namespace KoePilot.Windows
             }
             else
             {
-                line = needSetup ? "点击右侧 ⚙ 配置实时通话模型" :
+                line = needSetup ? "点击右侧 ⚙ 填写 API Key" :
                     prefs.GuideMode ? "引导模式 · 只标不点 · 说「退出引导」恢复正常" :
                     "点麦克风或按 Alt+空格 实时通话";
             }
@@ -1092,7 +1093,7 @@ namespace KoePilot.Windows
             bool showInterruptBtn = LiveConnected && live.Phase == LivePhase.Speaking;
             bool hasBubble = !String.IsNullOrEmpty(bubbleText) || showSetupBtn || showPauseBtn || showInterruptBtn;
             Label("ReplyText").Text = !String.IsNullOrEmpty(bubbleText) ? bubbleText :
-                (busy ? goal : "请先配置实时语音与视觉模型。");
+                (busy ? goal : "请在设置中填写 API Key。");
             Label("ReplyText").Foreground = bubbleIsError
                 ? new SolidColorBrush(Color.FromRgb(255, 166, 166))
                 : new SolidColorBrush(Color.FromRgb(242, 244, 248));
@@ -1111,10 +1112,7 @@ namespace KoePilot.Windows
             if (closing || LiveActive) return;
             if (!prefs.LiveReady())
             {
-                Configure("LiveTab");
-                Label("SettingsError").Foreground = (Brush)View.FindResource("Quiet");
-                Label("SettingsError").Text = "请先填写实时通话服务地址和模型 ID，保存后再连接。";
-                Visible("SettingsError", true);
+                Configure();
                 return;
             }
             bool useWs = RealtimeProtocol.UsesDashScopeWebSocket(prefs.LiveUrl, prefs.LiveOpenAI);
@@ -4000,7 +3998,7 @@ namespace KoePilot.Windows
                 prefs = switched;
                 DisposeBrain();
                 RebuildTrayProfiles();
-                if (reopenSettings) Configure();
+                if (reopenSettings) Configure("LiveTab");
                 else
                 {
                     RefreshHudUi();
@@ -4029,7 +4027,7 @@ namespace KoePilot.Windows
                 RebuildTrayProfiles();
                 Configure();
                 Label("SettingsError").Foreground = (Brush)View.FindResource("Quiet");
-                Label("SettingsError").Text = copyCurrent ? "已复制当前方案，修改后点击保存生效。" : "已创建空白方案，请填写服务地址和模型 ID 后保存。";
+                Label("SettingsError").Text = copyCurrent ? "已复制当前方案，修改后点击保存生效。" : "已创建空白方案，填写百炼 API Key 后即可保存。";
                 Visible("SettingsError", true);
             }
             catch (Exception ex)
@@ -4056,7 +4054,7 @@ namespace KoePilot.Windows
                 prefs = switched;
                 DisposeBrain();
                 RebuildTrayProfiles();
-                Configure();
+                Configure("LiveTab");
             }
             catch (Exception ex)
             {
@@ -4266,39 +4264,6 @@ namespace KoePilot.Windows
             Box("VoiceModel").SelectAll();
         }
 
-        void ApplyQwenQuickStart()
-        {
-            if (closing || stage != Stage.Settings) return;
-            try
-            {
-                var preset = QwenQuickStart.Create(Secret("LiveKey").Password, OwnerExists());
-                if ((Box("Url").Text.Length != 0 || Box("LiveUrl").Text.Length != 0) &&
-                    !ConfirmDialog("KoePilot · 百炼推荐方案", "将填入北京地域的视觉与实时服务、关闭快慢双脑和独立定位，保留其他方案；实时看屏关闭。不会自动保存或联网。继续吗？")) return;
-                loadingSettings = true;
-                try
-                {
-                    Get<RadioButton>("Qwen").IsChecked = true;
-                    Box("Url").Text = preset.Url; Box("Model").Text = preset.Model; Secret("Key").Password = preset.Key;
-                    Get<ComboBox>("CoordSpace").SelectedIndex = 0;
-                    Box("LiveUrl").Text = preset.LiveUrl; Box("LiveModel").Text = preset.LiveModel;
-                    Box("LiveVoice").Text = ""; Secret("LiveKey").Password = preset.LiveKey;
-                    Get<CheckBox>("IndependentAsr").IsChecked = preset.IndependentAsr;
-                    Get<CheckBox>("SpeakReplies").IsChecked = true;
-                    Get<CheckBox>("LiveScreen").IsChecked = false;
-                    Get<CheckBox>("DualEnabled").IsChecked = false;
-                    Box("DirectorUrl").Text = ""; Box("DirectorModel").Text = ""; Secret("DirectorKey").Clear();
-                    Box("GroundingUrl").Text = ""; Box("GroundingModel").Text = ""; Secret("GroundingKey").Clear();
-                    double currentMax;
-                    if (Double.TryParse(Box("LiveMaxMinutes").Text, out currentMax) && currentMax == 0)
-                        Box("LiveMaxMinutes").Text = FormatMoneyInput(preset.LiveMaxMinutes);
-                    UpdateAsrOption(); UpdateFastModelSummary();
-                    Label("QuickStatus").Text = "已填入推荐配置，尚未保存。可先检查视觉模型列表，再点保存。实时通话需要单独主动接通。";
-                }
-                finally { loadingSettings = false; }
-            }
-            catch (ArgumentException ex) { Label("QuickStatus").Text = ex.Message; }
-        }
-
         async void CheckQuickConnectionAsync()
         {
             if (closing || stage != Stage.Settings) return;
@@ -4395,6 +4360,8 @@ namespace KoePilot.Windows
 
         void ClearSettingSecrets()
         {
+            simpleDraft = null;
+            Secret("QuickKey").Clear();
             Secret("Key").Clear();
             Secret("VoiceKey").Clear();
             Secret("LiveKey").Clear();
@@ -4402,7 +4369,7 @@ namespace KoePilot.Windows
             Secret("GroundingKey").Clear();
         }
 
-        internal void Configure() { Configure("LiveTab"); }
+        internal void Configure() { Configure(null); }
 
         internal void Configure(string tab)
         {
@@ -4412,63 +4379,71 @@ namespace KoePilot.Windows
             launcherOpen = false;
             Visible("LauncherBar", false);
 
+            Render(Stage.Settings);
+            if (View.IsVisible) View.Activate();
+            if (tab == null) ShowSimpleSettings(prefs, false);
+            else ShowServiceSettings(prefs, tab);
+        }
+
+        void ShowServiceSettings(Preferences source, string tab)
+        {
+            SetSettingsPage(false);
             loadingSettings = true;
             try
             {
-                Render(Stage.Settings);
-                var profileNames = prefs.AllProfileNames();
+                var profileNames = source.AllProfileNames();
                 var combo = Get<ComboBox>("ProfileSelect");
                 combo.ItemsSource = profileNames;
-                combo.SelectedItem = prefs.EffectiveProfileName();
-                Box("ProfileName").Text = prefs.EffectiveProfileName();
+                combo.SelectedItem = source.EffectiveProfileName();
+                Box("ProfileName").Text = source.EffectiveProfileName();
                 Visible("VisionModelsList", false);
                 Visible("DirectorModelsList", false);
 
-                Box("Url").Text = prefs.Url;
-                Box("Model").Text = prefs.Model;
-                Secret("Key").Password = prefs.Key;
-                Get<ComboBox>("CoordSpace").SelectedIndex = prefs.CoordinateSpace == CoordinateSpace.ImagePixels ? 1 : 0;
-                Box("CustomInstructions").Text = prefs.CustomInstructions;
+                Box("Url").Text = source.Url;
+                Box("Model").Text = source.Model;
+                Secret("Key").Password = source.Key;
+                Get<ComboBox>("CoordSpace").SelectedIndex = source.CoordinateSpace == CoordinateSpace.ImagePixels ? 1 : 0;
+                Box("CustomInstructions").Text = source.CustomInstructions;
 
-                Box("VoiceUrl").Text = prefs.VoiceUrl;
-                Box("VoiceModel").Text = prefs.VoiceModel;
-                Secret("VoiceKey").Password = prefs.VoiceKey;
-                Get<CheckBox>("Cloud").IsChecked = prefs.VoiceUrl.Length != 0;
+                Box("VoiceUrl").Text = source.VoiceUrl;
+                Box("VoiceModel").Text = source.VoiceModel;
+                Secret("VoiceKey").Password = source.VoiceKey;
+                Get<CheckBox>("Cloud").IsChecked = source.VoiceUrl.Length != 0;
 
-                Get<RadioButton>("OpenAI").IsChecked = prefs.LiveOpenAI;
-                Get<RadioButton>("Qwen").IsChecked = !prefs.LiveOpenAI;
-                Label("LiveExample").Text = prefs.LiveOpenAI ? RealtimeProtocol.OpenAIExample : RealtimeProtocol.DashScopeExample;
-                Box("LiveUrl").Text = prefs.LiveUrl;
-                Box("LiveModel").Text = prefs.LiveModel;
-                Box("LiveVoice").Text = prefs.LiveVoice;
-                Secret("LiveKey").Password = prefs.LiveKey;
-                Get<CheckBox>("IndependentAsr").IsChecked = prefs.IndependentAsr;
-                Get<ComboBox>("LivePause").SelectedIndex = Array.IndexOf(StreamingAsr.Pauses, StreamingAsr.Silence(prefs.LiveSilenceMs));
+                Get<RadioButton>("OpenAI").IsChecked = source.LiveOpenAI;
+                Get<RadioButton>("Qwen").IsChecked = !source.LiveOpenAI;
+                Label("LiveExample").Text = source.LiveOpenAI ? RealtimeProtocol.OpenAIExample : RealtimeProtocol.DashScopeExample;
+                Box("LiveUrl").Text = source.LiveUrl;
+                Box("LiveModel").Text = source.LiveModel;
+                Box("LiveVoice").Text = source.LiveVoice;
+                Secret("LiveKey").Password = source.LiveKey;
+                Get<CheckBox>("IndependentAsr").IsChecked = source.IndependentAsr;
+                Get<ComboBox>("LivePause").SelectedIndex = Array.IndexOf(StreamingAsr.Pauses, StreamingAsr.Silence(source.LiveSilenceMs));
                 UpdateAsrOption();
-                Get<CheckBox>("LiveScreen").IsChecked = prefs.LiveScreen;
-                Get<CheckBox>("SpeakReplies").IsChecked = prefs.SpeakReplies;
-                Get<CheckBox>("GuideMode").IsChecked = prefs.GuideMode;
-                Get<ComboBox>("ActionSpeed").SelectedIndex = (int)prefs.ActionSpeed;
-                Get<ComboBox>("VoiceSensitivity").SelectedIndex = prefs.VoiceprintSensitivity == 1 ? 1 : 0;
+                Get<CheckBox>("LiveScreen").IsChecked = source.LiveScreen;
+                Get<CheckBox>("SpeakReplies").IsChecked = source.SpeakReplies;
+                Get<CheckBox>("GuideMode").IsChecked = source.GuideMode;
+                Get<ComboBox>("ActionSpeed").SelectedIndex = (int)source.ActionSpeed;
+                Get<ComboBox>("VoiceSensitivity").SelectedIndex = source.VoiceprintSensitivity == 1 ? 1 : 0;
 
-                Get<CheckBox>("DualEnabled").IsChecked = prefs.DualEnabled;
-                Box("DirectorUrl").Text = prefs.DirectorUrl;
-                Box("DirectorModel").Text = prefs.DirectorModel;
-                Secret("DirectorKey").Password = prefs.DirectorKey;
-                Box("GroundingUrl").Text = prefs.GroundingUrl;
-                Box("GroundingModel").Text = prefs.GroundingModel;
-                Secret("GroundingKey").Password = prefs.GroundingKey;
-                Get<ComboBox>("GroundingCoordSpace").SelectedIndex = prefs.GroundingCoordinateSpace == CoordinateSpace.ImagePixels ? 1 : 0;
+                Get<CheckBox>("DualEnabled").IsChecked = source.DualEnabled;
+                Box("DirectorUrl").Text = source.DirectorUrl;
+                Box("DirectorModel").Text = source.DirectorModel;
+                Secret("DirectorKey").Password = source.DirectorKey;
+                Box("GroundingUrl").Text = source.GroundingUrl;
+                Box("GroundingModel").Text = source.GroundingModel;
+                Secret("GroundingKey").Password = source.GroundingKey;
+                Get<ComboBox>("GroundingCoordSpace").SelectedIndex = source.GroundingCoordinateSpace == CoordinateSpace.ImagePixels ? 1 : 0;
                 UpdateFastModelSummary();
 
-                Get<CheckBox>("LongTermMemoryEnabled").IsChecked = prefs.LongTermMemoryEnabled;
-                Box("CostInputRate").Text = FormatMoneyInput(prefs.CostInputPerMillion);
-                Box("CostOutputRate").Text = FormatMoneyInput(prefs.CostOutputPerMillion);
-                Box("CostDailyLimit").Text = FormatMoneyInput(prefs.CostDailyLimit);
-                Box("CostTotalLimit").Text = FormatMoneyInput(prefs.CostTotalLimit);
-                Box("LiveCostRate").Text = FormatMoneyInput(prefs.LiveEstimatedPerMinute);
-                Box("LiveBudget").Text = FormatMoneyInput(prefs.LiveBudgetPerSession);
-                Box("LiveMaxMinutes").Text = FormatMoneyInput(prefs.LiveMaxMinutes);
+                Get<CheckBox>("LongTermMemoryEnabled").IsChecked = source.LongTermMemoryEnabled;
+                Box("CostInputRate").Text = FormatMoneyInput(source.CostInputPerMillion);
+                Box("CostOutputRate").Text = FormatMoneyInput(source.CostOutputPerMillion);
+                Box("CostDailyLimit").Text = FormatMoneyInput(source.CostDailyLimit);
+                Box("CostTotalLimit").Text = FormatMoneyInput(source.CostTotalLimit);
+                Box("LiveCostRate").Text = FormatMoneyInput(source.LiveEstimatedPerMinute);
+                Box("LiveBudget").Text = FormatMoneyInput(source.LiveBudgetPerSession);
+                Box("LiveMaxMinutes").Text = FormatMoneyInput(source.LiveMaxMinutes);
                 Label("QuickStatus").Text = "";
                 RefreshMemoryUi();
 
@@ -4483,7 +4458,6 @@ namespace KoePilot.Windows
             }
             finally { loadingSettings = false; }
 
-            if (View.IsVisible) View.Activate();
             if (tab == "LiveTab") Box("LiveUrl").Focus();
             else if (tab == "BrainTab") Box("DirectorUrl").Focus();
             else if (tab == "MemoryTab") Get<CheckBox>("LongTermMemoryEnabled").Focus();
@@ -4496,28 +4470,8 @@ namespace KoePilot.Windows
             Render(Stage.Hud);
         }
 
-        void Save()
+        Preferences ReadServiceSettings()
         {
-            string customInstructions = Box("CustomInstructions").Text.Trim();
-            double costInput = 0, costOutput = 0, costDaily = 0, costTotal = 0;
-            double liveRate = 0, liveBudget = 0, liveMaxMinutes = 0;
-            try
-            {
-                costInput = ParseMoneyInput(Box("CostInputRate").Text, "输入单价");
-                costOutput = ParseMoneyInput(Box("CostOutputRate").Text, "输出单价");
-                costDaily = ParseMoneyInput(Box("CostDailyLimit").Text, "每日预算");
-                costTotal = ParseMoneyInput(Box("CostTotalLimit").Text, "总预算");
-                liveRate = ParseMoneyInput(Box("LiveCostRate").Text, "实时综合每分钟估算单价");
-                liveBudget = ParseMoneyInput(Box("LiveBudget").Text, "实时单次估算预算");
-                liveMaxMinutes = ParseMoneyInput(Box("LiveMaxMinutes").Text, "最长通话分钟数");
-            }
-            catch (ArgumentException ex)
-            {
-                Label("SettingsError").Foreground = new SolidColorBrush(Color.FromRgb(176, 42, 49));
-                Label("SettingsError").Text = ex.Message;
-                Visible("SettingsError", true);
-                return;
-            }
             var draft = new Preferences {
                 ProfileName = Box("ProfileName").Text.Trim(),
                 Url = Box("Url").Text.Trim(),
@@ -4545,14 +4499,14 @@ namespace KoePilot.Windows
                 DirectorModel = Box("DirectorModel").Text.Trim(),
                 DirectorKey = Secret("DirectorKey").Password.Trim(),
                 LongTermMemoryEnabled = Get<CheckBox>("LongTermMemoryEnabled").IsChecked == true,
-                CustomInstructions = customInstructions,
-                CostInputPerMillion = costInput,
-                CostOutputPerMillion = costOutput,
-                CostDailyLimit = costDaily,
-                CostTotalLimit = costTotal,
-                LiveEstimatedPerMinute = liveRate,
-                LiveBudgetPerSession = liveBudget,
-                LiveMaxMinutes = liveMaxMinutes,
+                CustomInstructions = Box("CustomInstructions").Text.Trim(),
+                CostInputPerMillion = ParseMoneyInput(Box("CostInputRate").Text, "输入单价"),
+                CostOutputPerMillion = ParseMoneyInput(Box("CostOutputRate").Text, "输出单价"),
+                CostDailyLimit = ParseMoneyInput(Box("CostDailyLimit").Text, "每日预算"),
+                CostTotalLimit = ParseMoneyInput(Box("CostTotalLimit").Text, "总预算"),
+                LiveEstimatedPerMinute = ParseMoneyInput(Box("LiveCostRate").Text, "实时综合每分钟估算单价"),
+                LiveBudgetPerSession = ParseMoneyInput(Box("LiveBudget").Text, "实时单次估算预算"),
+                LiveMaxMinutes = ParseMoneyInput(Box("LiveMaxMinutes").Text, "最长通话分钟数"),
                 SecondLookEnabled = prefs.SecondLookEnabled,
                 SchemaVersion = 3,
                 LiveConsentScope = prefs.LiveConsentScope,
@@ -4564,10 +4518,17 @@ namespace KoePilot.Windows
                 draft.VoiceUrl = Box("VoiceUrl").Text.Trim();
                 draft.VoiceModel = Box("VoiceModel").Text.Trim();
                 draft.VoiceKey = Secret("VoiceKey").Password.Trim();
+                if (draft.VoiceUrl.Length == 0) throw new ArgumentException("请填写语音服务地址。");
             }
+            return draft;
+        }
+
+        void Save()
+        {
+            if (closing || stage != Stage.Settings) return;
             try
             {
-                if (cloud && draft.VoiceUrl.Length == 0) throw new ArgumentException("请填写语音服务地址。");
+                var draft = simpleDraft != null ? ReadSimpleSettings(true) : ReadServiceSettings();
                 if (!draft.SameLiveConsentConfiguration(prefs)) draft.LiveConsentScope = "";
                 draft.OtherProfiles.RemoveAll(p => String.Equals(p.Name, draft.EffectiveProfileName(), StringComparison.OrdinalIgnoreCase));
                 draft.Save(settingsFile);
@@ -4581,16 +4542,14 @@ namespace KoePilot.Windows
             }
             catch (Exception e)
             {
-                Label("SettingsError").Foreground = new SolidColorBrush(Color.FromRgb(176, 42, 49));
-                Label("SettingsError").Text = e is ArgumentException ? e.Message : "无法保存设置，请检查本地存储权限。";
-                Visible("SettingsError", true);
-                Get<ScrollViewer>("Scroll").ScrollToBottom();
+                SettingsProblem(e is ArgumentException ? e.Message : "无法保存设置，请检查本地存储权限。");
             }
         }
 
         public void Dispose()
         {
             closing = true;
+            ClearSettingSecrets();
             UnhookSystemEvents();
             CancelOwnerSetup();
             CancelListenSpeaker();
