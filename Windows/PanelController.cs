@@ -1252,6 +1252,7 @@ namespace KoePilot.Windows
                 {
                     // Injected panel fixtures must never start a hardware capture.
                     if (CaptureLive == Desktop.CaptureScreenForLive) Desktop.StartLiveFrameSlot();
+                    if (liveFrameClock != null) liveFrameClock.Restart();
                     liveFrameTimer.Start();
                     var unused = PushInitialLiveFrameAsync(session, cts.Token);
                 }
@@ -1277,7 +1278,8 @@ namespace KoePilot.Windows
             try
             {
                 await Task.Delay(350, token);
-                if (live == session && LiveConnected && !closing)
+                if (live == session && LiveConnected && !closing &&
+                    liveFramePacing != null && liveFramePacing.Captures == 0)
                     PushLiveFrameAsync("connect", true);
             }
             catch (OperationCanceledException) { }
