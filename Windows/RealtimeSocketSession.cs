@@ -222,6 +222,7 @@ namespace KoePilot.Windows
         public bool Muted { get; private set; }
         public bool FiltersPlayback { get { return bridge.FiltersPlayback; } }
         public bool MicrophoneSilent { get { return bridge.MicrophoneSilent; } }
+        internal string AudioHealthState { get { var rtc = bridge as RtcBridge; return rtc == null ? "" : rtc.AudioHealthState ?? ""; } }
         public bool ScreenSharingActive { get { return Connected && prefs.LiveScreen; } }
         public string LastUserUtterance { get; private set; }
         public LivePhase Phase { get; private set; }
@@ -522,6 +523,28 @@ namespace KoePilot.Windows
             }
         }
 
+        // A local PCM chunk can be posted while the actual websocket send is
+        // stuck. Bound that wait separately from the mic's sample-clock check.
+        // No automatic replay or new provider session after an uncertain send.
+        internal static async Task AwaitAudioSend(Task sending, CancellationToken token, int timeoutMs = 6000)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var timer = Task.Delay(timeoutMs, deadline.Token);
+                var first = await Task.WhenAny(sending, timer).ConfigureAwait(false);
+                if (first != sending)
+                {
+                    // The caller closes the socket; observe an eventual async fault.
+                    var observed = sending.ContinueWith(t => { var error = t.Exception; },
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                    token.ThrowIfCancellationRequested();
+                    throw new TimeoutException("实时音频发送超时。");
+                }
+                deadline.Cancel();
+                await sending.ConfigureAwait(false);
+            }
+        }
+
         async Task PumpAudioQueueAsync()
         {
             try
@@ -543,7 +566,15 @@ namespace KoePilot.Windows
                     {
                         var current = recognizer;
                         if (current == null) continue;
-                        try { await current.SendAsync(chunk); }
+                        try { await AwaitAudioSend(current.SendAsync(chunk), lifetime.Token); }
+                        catch (TimeoutException)
+                        {
+                            if (current == recognizer && !disposed)
+                            {
+                                if (Telemetry != null) Telemetry.Mark("audio_health", "asr_send_stall");
+                                Fail("独立识别服务音频发送超时，请重新接通。");
+                            }
+                        }
                         catch (Exception)
                         {
                             if (current == recognizer && !disposed)
@@ -553,11 +584,19 @@ namespace KoePilot.Windows
                     else
                     {
                         sentAnyAudio = true;
-                        await socket.SendTextAsync(RealtimeProtocol.BuildAudioAppend(chunk), lifetime.Token);
+                        await AwaitAudioSend(socket.SendTextAsync(RealtimeProtocol.BuildAudioAppend(chunk), lifetime.Token), lifetime.Token);
                     }
                 }
             }
             catch (OperationCanceledException) { }
+            catch (TimeoutException)
+            {
+                if (!disposed)
+                {
+                    if (Telemetry != null) Telemetry.Mark("audio_health", "ws_send_stall");
+                    Fail("实时音频发送超时，已断开，请检查网络后重新连接。");
+                }
+            }
             catch (Exception ex)
             {
                 if (!disposed)

@@ -52,6 +52,7 @@ namespace KoePilot.Windows
                 LongHorizonTests.RunUnit();
                 CostLedgerTests.Run();
                 LiveTelemetryTests.Run();
+                LiveHealthTests.Run();
                 Console.WriteLine("Vision: local HTTP + validation passed");
                 VoiceTests.Run();
                 Console.WriteLine("Voice: ASR configuration + WAV + cancellation passed");

@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(__dirname + "/Peer.html", "utf8").split("<script>")[1].split("</script>")[0];
 new vm.Script(source);
 const createMicGate = vm.runInNewContext("(" + source.slice(
-  source.indexOf("function createMicGate("), source.indexOf("async function openAudioGraph(")) + ")");
+  source.indexOf("function createMicGate("), source.indexOf("// Health counters, not recordings.")) + ")");
 
 for (const [rate, size] of [[16000,512],[44100,1024],[48000,1024]]) {
   const ms = 1000*size/rate;
@@ -98,3 +98,45 @@ for (const [rate, size] of [[16000,512],[44100,1024],[48000,1024]]) {
   forMs(300, () => assert.equal(run(0, false), 0));
   console.log("Microphone gate passed at " + rate + " Hz");
 }
+
+const createAudioHealth = vm.runInNewContext("(" + source.slice(
+  source.indexOf("function createAudioHealth("), source.indexOf("function observeMic(")) + ")");
+const sample = (samples, signal, voice=0, transport=null, speaking=false, active=true, ended=false) =>
+  ({samples,signal,voice,transport,speaking,active,ended});
+{
+  const h = createAudioHealth();
+  assert.equal(h.check(0, sample(0,0)), "checking");
+  assert.equal(h.check(4000, sample(90,90,0,0)), "flowing");
+  assert.equal(h.check(12000, sample(290,290,0,0)), "flowing", "quiet with progressing samples is not a transport failure");
+  assert.equal(h.check(20000, sample(290,290,0,0)), "restart_capture");
+  assert.equal(h.check(21000, sample(300,300,0,0)), "checking");
+  assert.equal(h.check(25000, sample(300,300,0,0)), "capture_failed", "one recovery per session");
+}
+{
+  const h = createAudioHealth();
+  h.check(0, sample(0,0));
+  assert.equal(h.check(7000, sample(100,0)), "restart_silence");
+  h.check(8000, sample(101,0));
+  assert.equal(h.check(15000, sample(200,0)), "quiet", "persistent digital silence should remain a hint, not a loop");
+}
+{
+  const h = createAudioHealth();
+  h.check(0, sample(0,0));
+  assert.equal(h.check(9000, sample(0,0,0,null,false,false)), "paused");
+  assert.equal(h.check(11000, sample(0,0)), "checking", "mute time must not count as a failure");
+  assert.equal(h.check(15000, sample(0,0,2,null,true)), "capture_failed", "do not recover mid-utterance");
+}
+{
+  const h = createAudioHealth();
+  h.check(0, sample(0,0,0,0));
+  h.check(1000, sample(100,100,10,0,true));
+  assert.equal(h.check(6500, sample(300,300,20,0,true)), "transport_stall");
+  assert.equal(h.check(7000, sample(320,320,22,null,true)), "flowing", "missing RTP stats are unknown");
+  assert.equal(h.check(8000, sample(340,340,23,9,true)), "flowing");
+}
+{
+  const h = createAudioHealth();
+  h.check(0, sample(0,0));
+  assert.equal(h.check(1000, sample(10,10,0,null,false,true,true)), "restart_capture");
+}
+console.log("Audio health passed: mute, quiet, single restart, mid-turn stop and transport counters.");

@@ -59,6 +59,7 @@ namespace KoePilot.Windows
         public bool Muted { get; private set; }
         public bool FiltersPlayback { get { return bridge.FiltersPlayback; } }
         public bool MicrophoneSilent { get { return bridge.MicrophoneSilent; } }
+        internal string AudioHealthState { get { var rtc = bridge as RtcBridge; return rtc == null ? "" : rtc.AudioHealthState ?? ""; } }
         public bool ScreenSharingActive { get { return Connected && prefs.LiveScreen && (prefs.LiveOpenAI || videoAccepted); } }
         public string LastUserUtterance { get; private set; }
         public LivePhase Phase { get; private set; }
