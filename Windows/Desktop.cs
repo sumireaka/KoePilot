@@ -44,6 +44,8 @@ namespace KoePilot.Windows
         internal IntPtr FocusHandle;
         internal int[] FocusId;
         internal bool Editable;
+        internal string FocusedRole = "";
+        internal bool AxTraversalComplete = true;
         internal int[] Samples, Motion;
         internal TypedFeedback BeforeTyping;
         internal ActionSpeed Speed = ActionSpeed.Balanced;
@@ -341,6 +343,7 @@ namespace KoePilot.Windows
                 Bounds = bounds,
                 OriginalBounds = bounds,
                 IsFullScreen = true,
+                AxTraversalComplete = false,
                 Title = fgTitle.Length > 0 ? "屏幕 · " + fgTitle : "主屏幕"
             };
             var controls = (isOwn || !needModelAssets) ? null : BeginControls(inspectHwnd, bounds, goalHint, fgProc, token);
@@ -359,7 +362,21 @@ namespace KoePilot.Windows
                 PopulateCapturedBitmap(result, full, new Rectangle(0, 0, bounds.Width, bounds.Height), maxEdge, needModelAssets, precomputedMotion);
             }
             int budget = (int)Math.Max(0, 185 - captureTimer.ElapsedMilliseconds);
-            if (controls != null && controls.Wait(budget, token)) result.Controls = controls.Result;
+            if (controls != null && controls.Wait(budget, token))
+            {
+                result.Controls = controls.Result;
+                result.AxTraversalComplete = true;
+            }
+            if (!isOwn && fgPid != 0 && needModelAssets)
+            {
+                string fRole;
+                bool fEdit;
+                if (TryReadFocusedMeta(fgPid, out fRole, out fEdit))
+                {
+                    result.FocusedRole = fRole;
+                    result.Editable = fEdit;
+                }
+            }
             token.ThrowIfCancellationRequested();
             if (!CaptureStillCurrent(result, fg)) throw new FocusChanged();
             return result;
@@ -605,6 +622,11 @@ namespace KoePilot.Windows
             return CheckForegroundNotSensitive(hwnd, out unused);
         }
 
+        static bool IsShellSurface(string name)
+        {
+            return name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd";
+        }
+
         static string CheckForegroundNotSensitive(IntPtr hwnd, out string processName)
         {
             processName = "";
@@ -618,7 +640,7 @@ namespace KoePilot.Windows
             string titleStr = title.ToString().Trim();
             string classStr = cls.ToString();
             // Desktop shell itself (Progman/WorkerW/Shell_TrayWnd) is allowed in full-screen Skydive mode.
-            if (classStr == "Progman" || classStr == "WorkerW" || classStr == "Shell_TrayWnd" || classStr == "Shell_SecondaryTrayWnd")
+            if (IsShellSurface(classStr))
                 return "桌面";
             try
             {
@@ -2353,7 +2375,9 @@ namespace KoePilot.Windows
                     info.ControlType==ControlType.ComboBox && Object.Equals(focused.GetCurrentPropertyValue(ValuePattern.IsReadOnlyProperty,true),false));
             var decision = TextInputGate.Evaluate(target, action.Text, frame.TypingLicense, false, frame.TypingGoal);
             if (!decision.Allowed || decision.NumericOnly && (action.PressEnter || action.ClearFirst))
-                throw new InvalidOperationException("未能核实可编辑的输入目标，已停止输入。请先聚焦目标文本框。");
+                throw new InvalidOperationException("未能核实可编辑的输入目标（当前焦点：" +
+                    (String.IsNullOrEmpty(target.FocusedRole) ? "未知" : target.FocusedRole) +
+                    "），已停止输入。请先点击目标编辑区空白处聚焦。");
             if (frame.TypingLicense != null && frame.TypingLicense.IsOpaqueR2 &&
                 (action.PressEnter || action.ClearFirst || action.HasPoint))
                 throw new InvalidOperationException("当前只能填写已定位的草稿，不能重新定位、覆盖或直接提交。");
@@ -2380,6 +2404,26 @@ namespace KoePilot.Windows
             }
             catch (InvalidOperationException) { throw; }
             catch (Exception) { }
+        }
+
+        static bool TryReadFocusedMeta(uint expectedPid, out string role, out bool editable)
+        {
+            role = "";
+            editable = false;
+            try
+            {
+                var focused = AutomationElement.FocusedElement;
+                if (focused == null) return false;
+                var info = focused.Current;
+                if (info.ProcessId != expectedPid || !info.HasKeyboardFocus || info.IsOffscreen || !info.IsEnabled)
+                    return false;
+                role = info.ControlType == null ? "" : info.ControlType.ProgrammaticName.Replace("ControlType.", "");
+                bool readOnly = Object.Equals(focused.GetCurrentPropertyValue(ValuePattern.IsReadOnlyProperty, true), true);
+                editable = !readOnly && (info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document ||
+                    info.ControlType == ControlType.ComboBox && Object.Equals(focused.GetCurrentPropertyValue(ValuePattern.IsReadOnlyProperty, true), false));
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         static bool IsFocusedControlEditable()
@@ -2533,7 +2577,7 @@ namespace KoePilot.Windows
                 if (targetTid != 0 && targetTid != curTid && targetTid != fgTid) attachedTarget = AttachThreadInput(curTid, targetTid, true);
                 BringWindowToTop(hwnd);
                 SetForegroundWindow(hwnd);
-                SwitchToThisWindow(hwnd, true);
+                if (GetForegroundWindow() != hwnd) SwitchToThisWindow(hwnd, true);
             }
             catch (Exception) { }
             finally

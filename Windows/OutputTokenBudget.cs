@@ -82,6 +82,7 @@ namespace KoePilot.Windows
         public IntPtr Window { get; set; }
         public uint ProcessId { get; set; }
         public Rectangle Bounds { get; set; }
+        public string Title { get; set; }
         public bool Ineffective { get; set; }
         public bool WasBlocked { get; set; }
 
@@ -89,6 +90,8 @@ namespace KoePilot.Windows
         {
             if (frame == null || Window == IntPtr.Zero || ProcessId == 0) return false;
             IntPtr fg = frame.CapturedForeground != IntPtr.Zero ? frame.CapturedForeground : frame.Window;
+            if (!String.IsNullOrEmpty(Title) && !String.IsNullOrEmpty(frame.Title) &&
+                !String.Equals(Title, frame.Title, StringComparison.Ordinal)) return false;
             return fg == Window && frame.ProcessId == ProcessId &&
                 Math.Abs(frame.Bounds.X - Bounds.X) <= 2 &&
                 Math.Abs(frame.Bounds.Y - Bounds.Y) <= 2 &&

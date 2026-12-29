@@ -44,6 +44,15 @@ namespace KoePilot.Windows
             var newTabSearch = new AgentAction { Kind = "search", Scope = "page", HasPoint = true, X = 510, Y = 380, Text = "明天西安附近好玩的地方" };
             Check(SearchGuard.NormalizeSearchAction(newTabSearch, "帮我查一下明天西安附近好玩的地方", "新标签页 - Microsoft Edge") &&
                 newTabSearch.Scope == "web" && !newTabSearch.HasPoint, "new tab general search promotes to address bar");
+            var edgeMultiTab = new AgentAction { Kind = "search", Scope = "page", HasPoint = true, X = 510, Y = 380, Text = "死亡笔记 第一集" };
+            Check(SearchGuard.NormalizeSearchAction(edgeMultiTab, "我想看《死亡笔记》第一集", "屏幕 · 新建标签页 和另外 4 个页面 - 个人 - Microsoft\u200B Edge") &&
+                edgeMultiTab.Scope == "web" && !edgeMultiTab.HasPoint, "screen-prefixed Edge multi-tab with zero-width space promotes to web");
+            var chromeScreenNewTab = new AgentAction { Kind = "search", Scope = "page", HasPoint = true, X = 510, Y = 380, Text = "零基础 Python 教程" };
+            Check(SearchGuard.NormalizeSearchAction(chromeScreenNewTab, "帮我查两门适合零基础的 Python 教程", "屏幕 · 新标签页 - Google Chrome") &&
+                chromeScreenNewTab.Scope == "web" && !chromeScreenNewTab.HasPoint, "screen-prefixed Chrome new tab promotes to web");
+            var normalSiteTab = new AgentAction { Kind = "search", Scope = "page", HasPoint = true, X = 510, Y = 88, Text = "死亡笔记" };
+            Check(!SearchGuard.NormalizeSearchAction(normalSiteTab, "我想看《死亡笔记》第一集", "屏幕 · 哔哩哔哩 - Microsoft Edge") &&
+                normalSiteTab.Scope == "page" && normalSiteTab.HasPoint, "real site page keeps in-page search");
             var explicitInPageOnNewTab = new AgentAction { Kind = "search", Scope = "page", HasPoint = true, X = 510, Y = 380, Text = "死亡笔记" };
             Check(!SearchGuard.NormalizeSearchAction(explicitInPageOnNewTab, "在抖音里面搜死亡笔记", "新标签页 - Microsoft Edge") &&
                 explicitInPageOnNewTab.Scope == "page" && explicitInPageOnNewTab.HasPoint, "explicit in-page search stays in page");

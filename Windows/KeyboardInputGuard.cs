@@ -95,11 +95,11 @@ namespace KoePilot.Windows
                 WindowBounds = frame.Bounds,
                 FocusProtectionClear = focusProtectionClear,
                 AxReadable = !frame.Bounds.IsEmpty,
-                AxTraversalComplete = true,
+                AxTraversalComplete = frame.AxTraversalComplete,
                 AxFocusQueryClean = true,
                 HasNonShellAxNode = hasNonShell,
                 ContentControlCount = count,
-                FocusedRole = frame.Editable ? "Edit" : "",
+                FocusedRole = !String.IsNullOrEmpty(frame.FocusedRole) ? frame.FocusedRole : (frame.Editable ? "Edit" : ""),
                 FocusedIsEditable = frame.Editable ? (bool?)true : null,
                 Controls = frame.Controls ?? new List<UiaControl>()
             };

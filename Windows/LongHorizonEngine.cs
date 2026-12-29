@@ -14,13 +14,17 @@ namespace KoePilot.Windows
         readonly Queue<int[]> screens = new Queue<int[]>();
         readonly Queue<int> gains = new Queue<int>();
         int nextReview = Window, stagnant;
-        bool awaiting, effective, confirmed;
+        bool awaiting, effective, confirmed, reviewedStall;
 
         internal int Used { get; private set; }
         internal int Limit { get; private set; }
         internal int Remaining { get { return Limit - Used; } }
         internal int RecentProgress { get { return gains.Count; } }
         internal bool Stalled { get { return stagnant >= StallLimit; } }
+        internal bool RecoveryDue
+        {
+            get { return !awaiting && !reviewedStall && stagnant >= 3 && !Stalled && Remaining > 0; }
+        }
         internal bool ReviewDue
         {
             get
@@ -39,7 +43,7 @@ namespace KoePilot.Windows
             screens.Clear();
             gains.Clear();
             stagnant = 0;
-            awaiting = effective = confirmed = false;
+            reviewedStall = awaiting = effective = confirmed = false;
             nextReview = Used + Window;
         }
 
@@ -56,7 +60,9 @@ namespace KoePilot.Windows
         {
             effective = kind != "wait" && kind != "move" && reaction != "focus" &&
                 reaction != "display" && reaction != "limit" && reaction != "unavailable";
-            confirmed = (kind == "type" && reaction == "typed") || (kind == "key" && reaction == "selected");
+            confirmed = (kind == "type" && (reaction == "typed" || reaction == "settled")) ||
+                (kind == "key" && reaction == "selected") ||
+                (kind == "open_app" && reaction == "opened");
         }
 
         // Observe exactly once per charged turn, including unsuccessful turns.
@@ -71,6 +77,7 @@ namespace KoePilot.Windows
                 if (confirmed || effective && novel)
                 {
                     gains.Enqueue(Used);
+                    reviewedStall = false;
                     stagnant = 0;
                 }
                 else stagnant++;
@@ -87,6 +94,7 @@ namespace KoePilot.Windows
 
         internal bool Reviewed(string verdict)
         {
+            if (RecoveryDue) reviewedStall = true;
             if (!ReviewDue) return false;
             nextReview = Used + Window;
             if (Remaining != 0 || verdict != "progress") return false;

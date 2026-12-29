@@ -46,6 +46,7 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 详细使用、设置项、声纹录入与验收记录见：
 - [Windows 完整功能与使用手册](Windows/README.md)
 - [macOS v0.6.1–v0.6.5 移植对齐清单](docs/Windows-vs-macOS-v0.6.5.md)
+- [v0.6.5-rc.6 轻量规划大脑与持续思维链说明](docs/RELEASE-NOTES-0.6.5-rc.6.md)
 - [v0.6.5-rc.5 实时交互提速与安全接管说明](docs/RELEASE-NOTES-0.6.5-rc.5.md)
 - [v0.6.5-rc.4 简洁设置版说明](docs/RELEASE-NOTES-0.6.5-rc.4.md)
 - [v0.6.5-rc.3 历史发布说明](docs/RELEASE-NOTES-0.6.5-rc.3.md)

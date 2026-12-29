@@ -33,6 +33,9 @@ namespace KoePilot.Windows
                 finally { ui.Shutdown(); }
             }
             if (args.Length == 1 && args[0] == "--horizon-test") return LongHorizonTests.RunLoop();
+            if (args.Length == 1 && args[0] == "--goal-start-test") return GoalStartTests.Run();
+            if (args.Length == 1 && args[0] == "--goal-complex-test") return GoalStartTests.Run(complex:true);
+            if (args.Length == 1 && args[0] == "--goal-window-test") return GoalStartTests.Run(true);
             if (args.Length == 1 && args[0] == "--steer-test") return VoiceSteerTests.Run(null);
             if (args.Length == 2 && args[0] == "--notepad-steer-test") return VoiceSteerTests.Run(args[1]);
             if (args.Length >= 1 && (args[0] == "--notepad-horizon-test" || args[0] == "--skydive-test"))

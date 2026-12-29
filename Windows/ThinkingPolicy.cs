@@ -109,6 +109,38 @@ namespace KoePilot.Windows
             }
         }
 
+        // Deep reasoning uses the configured level; routine supervision and
+        // quick planning use the lightest level so every turn still reasons
+        // without paying full latency. A disabled configuration stays disabled.
+        internal static ThinkingLevel PlanningLevel(ThinkingLevel configured, bool deep)
+        {
+            if (configured == ThinkingLevel.Off) return ThinkingLevel.Off;
+            return deep ? configured : ThinkingLevel.Low;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex BoundedPlanner = new System.Text.RegularExpressions.Regex(
+            @"^qwen(?:3\.[567]-plus|4-max)(?:-\d{4}-\d\d-\d\d)?$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        internal static bool IsBoundedPlannerModel(string rawModelId)
+        {
+            return BoundedPlanner.IsMatch(ModelLeaf(rawModelId));
+        }
+
+        // Hard cap on hidden reasoning tokens for the native DashScope planner
+        // models. Measured: uncapped planning of qwen3.5-plus timed out at 30 s.
+        internal static int ThinkingBudgetTokens(Uri url, string rawModelId, ThinkingLevel level)
+        {
+            if (level == ThinkingLevel.Off || url == null ||
+                !url.Host.ToLowerInvariant().EndsWith("aliyuncs.com", StringComparison.Ordinal)) return 0;
+            if (!IsBoundedPlannerModel(rawModelId)) return 0;
+            string leaf = ModelLeaf(rawModelId);
+            int tier = level == ThinkingLevel.Low ? 0 : level == ThinkingLevel.Medium ? 1 : 2;
+            if (leaf.StartsWith("qwen3.5-plus", StringComparison.Ordinal)) return new[] { 96, 384, 576 }[tier];
+            if (leaf.StartsWith("qwen4-max", StringComparison.Ordinal)) return new[] { 128, 768, 1024 }[tier];
+            return new[] { 128, 512, 768 }[tier];
+        }
+
         internal static string EffortValue(ThinkingLevel level)
         {
             switch (level)
@@ -152,6 +184,8 @@ namespace KoePilot.Windows
                 case ThinkingParameterStyle.EnableThinking:
                     payload["enable_thinking"] = true;
                     if (!String.IsNullOrEmpty(effort)) payload["reasoning_effort"] = effort;
+                    int budgetTokens = ThinkingBudgetTokens(url, model, level);
+                    if (budgetTokens > 0) payload["thinking_budget"] = budgetTokens;
                     return true;
                 case ThinkingParameterStyle.ThinkingObject:
                     payload["thinking"] = new Dictionary<string, object> { { "type", "enabled" } };

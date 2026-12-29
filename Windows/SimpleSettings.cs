@@ -100,7 +100,8 @@ namespace KoePilot.Windows
             ModelChoices("LiveChoice", source.LiveReady() || !shared ? source.LiveModel : QwenQuickStart.LiveModel, false,
                 source.LiveOpenAI ? new[] { "gpt-realtime" } :
                 new[] { QwenQuickStart.LiveModel, "qwen3.5-omni-flash-realtime", "qwen3-omni-flash-realtime" });
-            ModelChoices("DirectorChoice", source.DualEnabled ? source.DirectorModel : "", true, vision);
+            ModelChoices("DirectorChoice", source.DualEnabled ? source.DirectorModel : "", true,
+                shared ? new[] { QwenQuickStart.VisionModel, "qwen3.5-plus", "qwen3.7-plus", "qwen4-max", "qwen3.5-flash", "qwen3-vl-plus" } : vision);
             ModelChoices("GroundingChoice", source.GroundingModel, true, vision);
             ModelChoices("VoiceChoice", source.VoiceModel, true, "qwen3-asr-flash");
             ExpandModels(expanded);

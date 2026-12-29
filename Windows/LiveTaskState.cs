@@ -25,6 +25,31 @@ namespace KoePilot.Windows
         public List<string> StageTitles = new List<string>();
         public List<string> StageEvidence = new List<string>();
         public List<string> Outcomes = new List<string>();
+        internal GoalStart Brief;
+        internal bool NeedsGoalDetail;
+        internal List<string> Reviews = new List<string>();
+        internal List<string> KnownFacts = new List<string>();
+        internal List<string> OpenUnknowns = new List<string>();
+        internal List<string> ReasoningTrace = new List<string>();
+
+        internal void RememberReview(PostBurstReflection result)
+        {
+            if (result == null || result.Failure != null || result.Verdict == "verified") return;
+            string observation = Timeline.Redact(result.Context(), 580);
+            Reviews.Remove(observation);
+            Reviews.Add(observation);
+            while (Reviews.Count > 3) Reviews.RemoveAt(0);
+        }
+
+        internal string[] AuditItems()
+        {
+            IEnumerable<string> worker = Outcomes.Count > 0 ? Outcomes :
+                TotalStages > 1 ? StageTitles : Enumerable.Empty<string>();
+            // Never let a later worker narrow the initial contract. The worker
+            // and the independent auditor have separate evidence protocols.
+            return Brief == null ? worker.ToArray() :
+                Brief.Outcomes.Concat(worker).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         public bool AuditPending;
         public int StepLimit;
         public List<string> Notes = new List<string>();
@@ -172,6 +197,11 @@ namespace KoePilot.Windows
                 StageTitles = isResume && resumeFrom != null ? new List<string>(resumeFrom.StageTitles) : new List<string>(),
                 StageEvidence = carryEffects ? new List<string>(resumeFrom.StageEvidence) : new List<string>(),
                 Outcomes = isResume && carryEffects ? new List<string>(resumeFrom.Outcomes) : new List<string>(),
+                Brief = isResume && carryEffects ? resumeFrom.Brief : null,
+                Reviews = isResume && carryEffects ? new List<string>(resumeFrom.Reviews) : new List<string>(),
+                KnownFacts = carryEffects ? new List<string>(resumeFrom.KnownFacts) : new List<string>(),
+                OpenUnknowns = isResume && carryEffects ? new List<string>(resumeFrom.OpenUnknowns) : new List<string>(),
+                ReasoningTrace = isResume && carryEffects ? new List<string>(resumeFrom.ReasoningTrace) : new List<string>(),
                 AuditPending = isResume && carryEffects && resumeFrom.AuditPending,
                 Notes = carryEffects ? new List<string>(resumeFrom.Notes) : new List<string>(),
                 PlanSummary = isResume && resumeFrom != null ? resumeFrom.PlanSummary : "",
@@ -206,6 +236,9 @@ namespace KoePilot.Windows
             Current.ReplanCount = brain.ReplanCount;
             Current.StageTitles = brain.StageTitles();
             Current.StageEvidence = new List<string>(brain.StageReceipts);
+            Current.KnownFacts = new List<string>(brain.KnownFacts);
+            Current.OpenUnknowns = new List<string>(brain.OpenUnknowns);
+            Current.ReasoningTrace = new List<string>(brain.ReasoningTrace);
             if (Current.TotalStages > 0 && Current.StageIndex >= 1 && Current.StageIndex <= Current.StageTitles.Count)
             {
                 var rest = Current.StageTitles.Skip(Current.StageIndex - 1).ToArray();
@@ -242,6 +275,11 @@ namespace KoePilot.Windows
             Current.PlanSummary = "";
             Current.StageTitles.Clear();
             Current.Outcomes.Clear();
+            Current.Brief = null;
+            Current.Reviews.Clear();
+            Current.KnownFacts.Clear();
+            Current.OpenUnknowns.Clear();
+            Current.ReasoningTrace.Clear();
             Current.AuditPending = false;
             Current.StageIndex = 0;
             Current.TotalStages = 0;
@@ -281,7 +319,7 @@ namespace KoePilot.Windows
             }
             Current.Steps = steps;
             Current.StoppedAtUtc = nowUtc ?? DateTime.UtcNow;
-            Current.Result = Timeline.Redact(result, 300);
+            Current.Result = Timeline.Redact(result, 1200);
             if (Current.Phase == LiveTaskPhase.Completed) Current.Remaining = "";
             if (Suspended != null && Suspended.Id == Current.Id) Suspended = null;
             pauseRequested = false;

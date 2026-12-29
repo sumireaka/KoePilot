@@ -55,6 +55,12 @@ namespace KoePilot.Windows
                 using (var controller = new PanelController(path))
                 {
                     var asr = new AsrFixture();
+                    if (samples == null)
+                    {
+                        controller.ArmHardwareTakeover = false;
+                        controller.View.ShowActivated = controller.View.IsHitTestVisible = false;
+                        controller.View.Opacity = 0;
+                    }
                     var voice = asr.Session();
                     if (samples == null) voice.MatchOwner = pcm => pcm[0] > 0;
                     controller.ConfirmDialog = (title, body) => true;
