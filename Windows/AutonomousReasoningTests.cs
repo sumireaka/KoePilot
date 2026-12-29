@@ -49,6 +49,137 @@ namespace KoePilot.Windows
 
         internal static void Run()
         {
+            Check(AgentIntent.Delegate("我想看《死亡笔记》") && AgentIntent.Delegate("我想听《春天的故事》"),
+                "named playback requests without an episode should enter the goal planner");
+            Check(!AgentIntent.Delegate("我不想看《死亡笔记》") && !AgentIntent.Delegate("我想看这是什么")
+                && !AgentIntent.Delegate("我想听你讲故事") && !AgentIntent.Delegate("我想看第二个"),
+                "negative, conversational and contextual requests must not start a fresh goal");
+            foreach (string independent in new[] { "我想看死亡笔记第一集", "我想看《死亡笔记》", "帮我查一下明天北京的天气",
+                "找三部评分高的动画并整理成表格", "帮我把下载目录里的发票按月份归档", "在记事本里写一份旅行清单", "B站搜猫咪",
+                "帮我查一下当前上海的天气", "规划这个周末去杭州的路线", "把系统托盘时间显示秒数" })
+                Check(GoalStart.CanPlan(independent), "independent outcome: " + independent);
+            foreach (string bound in new[] { "点第二个", "把这个窗口最小化", "把当前页面整理成表格", "查一下这张图",
+                "输入你好然后回车", "帮我往下翻两页", "我想听你讲故事", "不要打开浏览器", "我想看第二个",
+                "你能做什么", "帮我创建一个 API Key", "在当前界面搜索框搜索「猫」", "播放下一集", "我想看这个视频",
+                "帮我看一下屏幕上的字", "帮我把当前文档整理成表格", "帮我把当前页面收藏起来" })
+                Check(!GoalStart.CanPlan(bound), "no blind launch: " + bound);
+            const string goodPlan = "{\"app\":\"浏览器\",\"plan\":\"查找、核实并播放\"}";
+            foreach (string request in new[] { "帮我安排个轻松点的周末", "我想挑台省心的轻薄本", "替我找点适合新手的健身动作",
+                "帮我准备个不太赶的两日游方案", "给我挑几个性价比高的降噪耳机", "我想找点清淡的家常菜" })
+                Check(AgentIntent.Delegate(request) && GoalStart.CanPlan(request), "soft preference must reach planner: " + request);
+            foreach (string chat in new[] { "我不想挑台电脑", "你觉得轻松的周末怎么样", "帮我看看这个怎么弄", "告诉我什么叫性价比", "我想轻松一下" })
+                Check(!GoalStart.CanPlan(chat), "no spontaneous goal: " + chat);
+            const string extra = ",\"outcomes\":[\"核实候选名单\",\"列出可见评分\"],\"assumptions\":\"优先免费\",\"alternative\":\"改查平台目录\"}";
+            Check(GoalStart.Parse(WrapResp(goodPlan.Replace("}",extra)), new[] { "浏览器" }).App == "浏览器", "structured plan");
+            var now = DateTime.UtcNow;
+            var waiting = new LiveTaskCheckpoint { Goal = "帮我安排个轻松点的周末", Phase = LiveTaskPhase.AwaitingUser,
+                StoppedAtUtc = now, Result = "请问你从哪里出发？", NeedsGoalDetail = true };
+            Check(GoalStart.WithDetail(waiting, "从北京出发", now).Contains("北京"), "matching trip detail");
+            var askCity = new LiveTaskCheckpoint { Goal = "帮我安排个轻松点的周末", Phase = LiveTaskPhase.AwaitingUser,
+                StoppedAtUtc = now, Result = "请问你所在的城市是哪里？我需要据此查周末天气和附近轻松去处。", NeedsGoalDetail = true };
+            Check(GoalStart.WithDetail(askCity, "杭州", now).Contains("杭州") &&
+                GoalStart.WithDetail(askCity, "我在杭州", now).Contains("杭州") &&
+                GoalStart.WithDetail(askCity, "在杭州，预算500以内，这周六", now).Contains("预算500以内"),
+                "natural Chinese city and multi-slot follow-ups must match real director wording");
+            foreach (string vague in new[] { "好的", "随便", "预算500元", "杭州，顺便付款" })
+                Check(GoalStart.WithDetail(askCity, vague, now) == "", "reject non-city or unsafe city reply: " + vague);
+            foreach (string unrelated in new[] { "预算500元", "北京出发，顺便付款", "别去了", "继续", "同意", "删除文件", "换成成都？", "打开记事本" })
+                Check(GoalStart.WithDetail(waiting, unrelated, now) == "", "unsafe or unrelated follow-up: " + unrelated);
+            Check(GoalStart.WithDetail(waiting, "从北京出发", now.AddMinutes(3)) == "", "expired clarification");
+            waiting.NeedsGoalDetail = false;
+            Check(GoalStart.WithDetail(waiting, "从北京出发", now) == "", "unrelated question");
+            var native = Vision.Endpoint(QwenQuickStart.VisionUrl);
+            Check(Vision.SupportsPlanThinking(native, "qwen3.5-plus") && Vision.SupportsPlanThinking(native, "qwen4-max")
+                && !Vision.SupportsPlanThinking(native, "qwen3.5-flash") &&
+                !Vision.SupportsPlanThinking(Vision.Endpoint("https://example.org/v1"), "qwen3.5-plus"), "provider-specific planning");
+            var options = Vision.ReadObject("{\"enable_thinking\":false,\"response_format\":{},\"max_tokens\":512}");
+            Vision.ConfigurePlanThinking(options);
+            Check((bool)options["enable_thinking"] && (int)options["thinking_budget"] == 768 &&
+                !options.ContainsKey("response_format") && (int)options["max_tokens"] >= 1536, "bounded reasoning request");
+            Vision.ConfigurePlanThinking(options, "qwen3.5-plus");
+            Check((int)options["thinking_budget"] == 384, "qwen3.5-plus uses lower thinking budget to avoid timeouts");
+            Vision.ConfigurePlanThinking(options, "qwen3.7-plus");
+            Check((int)options["thinking_budget"] == 512, "qwen3.7-plus uses balanced thinking budget");
+            Vision.ConfigurePlanThinking(options, "qwen4-max");
+            Check((int)options["thinking_budget"] == 768, "qwen4-max keeps full 768 thinking budget");
+            Vision.ConfigurePlanThinking(options, "qwen4-max", focused: true);
+            Check((int)options["thinking_budget"] == 128, "qwen4-max focused continuous CoT budget");
+            Vision.ConfigurePlanThinking(options, "qwen3.5-plus", focused: true);
+            Check((int)options["thinking_budget"] == 96, "qwen3.5-plus focused continuous CoT budget");
+
+            // Continuous reasoning state, environment grounding, read-only AgentTools and Jarvis GoalStart schemas.
+            string envLine = EnvironmentContext.Build(new DateTimeOffset(2026, 12, 29, 21, 0, 0, TimeSpan.FromHours(8)), "Chrome");
+            Check(envLine.Contains("2026-12-29") && envLine.Contains("星期二") && envLine.Contains("01月02日(周六)") && envLine.Contains("Chrome"),
+                "environment context grounds weekday and upcoming weekend");
+            string health = AgentTools.ReadSystemHealth();
+            Check(health.Contains("CPU实时占用") && health.Contains("内存占用") && health.Contains("进程总数") &&
+                System.Text.RegularExpressions.Regex.IsMatch(health, @"\d+\.\d GB"), "read-only system health includes CPU and decimal GB");
+            Check(AgentTools.IsAllowed("location_weather") && AgentTools.IsAllowed("web_research") &&
+                AgentTools.IsAllowed("system_health") && AgentTools.IsAllowed("list_folder") &&
+                !AgentTools.IsAllowed("shell") && !AgentTools.IsAllowed("powershell"), "strict read-only tool allowlist");
+            Check(GoalStart.CanPlan("帮我看看下载目录里最近有哪些文件") &&
+                !GoalStart.RequiresDesktopAction("帮我看看下载目录里最近有哪些文件") &&
+                GoalStart.RequiresDesktopAction("把下载目录里的PDF整理到文档文件夹") &&
+                GoalStart.RequiresDesktopAction("帮我查两门适合零基础的 Python 教程，对比难度、时长，整理到记事本") &&
+                GoalStart.RequiresDesktopAction("我想看《死亡笔记》第一集") &&
+                !GoalStart.RequiresDesktopAction("帮我安排个轻松点的周末") &&
+                !GoalStart.RequiresDesktopAction("帮我看看电脑为什么这么卡"), "desktop action requirement guard");
+            var gatherProposal = GoalStart.Parse(WrapResp("{\"thought\":\"先核实位置与周末天气\",\"prerequisites\":[\"当前城市\",\"本周末天气\"],\"tool\":\"location_weather\",\"query\":\"\",\"plan\":\"先查定位和天气\"}"), new[] { "浏览器" });
+            Check(gatherProposal.IsGather && gatherProposal.Tool == "location_weather" && gatherProposal.Prerequisites.Length == 2,
+                "GoalStart supports read-only gather step");
+            Reject(() => GoalStart.Parse(WrapResp("{\"tool\":\"run_shell\",\"query\":\"dir\",\"plan\":\"非法工具\"}"), new[] { "浏览器" }), "disallowed gather tool");
+            var answerProposal = GoalStart.Parse(WrapResp("{\"thought\":\"信息齐全\",\"app\":\"\",\"answer\":\"周六上午自然醒\\n下午暖室书店阅读（不泄密 sk-proj-1234567890abcd）\",\"summary_points\":[\"周六：室内暖光书店\",\"周日：午后轻散步\"],\"plan\":\"交付周末方案\",}"), new[] { "浏览器" });
+            Check(answerProposal.IsDirectAnswer && answerProposal.SummaryPoints.Length == 2 &&
+                answerProposal.Answer.Contains("\n") && !answerProposal.Answer.Contains("sk-proj-1234567890abcd"),
+                "GoalStart supports multiline redacted answer and trailing comma sanitization");
+            try
+            {
+                Vision.Parse(WrapResp("{\"message\":\"打开任务管理器\",\"action\":{\"kind\":\"key\",\"key\":\"ctrl+shift+esc\"}}"), false);
+                throw new Exception("unsupported system hotkey must be rejected");
+            }
+            catch (Vision.InvalidStep ex) { Check(ex.Violation == "key_unsupported:ctrl+shift+escape", "unsupported hotkey reason tag"); }
+            // Rich-AX editors (e.g. Win11 Notepad) whose tree traversal times out or exposes Document focus must never be misclassified as opaque R2.
+            var timedOutNotepad = new DesktopFrame {
+                Bounds = new Rectangle(0, 0, 1920, 1080), ProcessId = 42, ProcessName = "Notepad",
+                CapturedTitle = "Untitled - Notepad", AxTraversalComplete = false, FocusedRole = "", Editable = false
+            };
+            Check(TextInputGate.Classify(AXSurfaceSnapshot.FromFrame(timedOutNotepad)) == AXSurfaceCapability.R1RichAX,
+                "UIA traversal timeout must not misclassify editor as opaque R2");
+            var focusedDoc = new DesktopFrame {
+                Bounds = new Rectangle(0, 0, 1920, 1080), ProcessId = 42, ProcessName = "Notepad",
+                CapturedTitle = "Untitled - Notepad", AxTraversalComplete = false, FocusedRole = "Document", Editable = true
+            };
+            Check(TextInputGate.Classify(AXSurfaceSnapshot.FromFrame(focusedDoc)) == AXSurfaceCapability.R1RichAX,
+                "focused Document must classify as R1RichAX");
+            var mind = new ReasoningState();
+            mind.SeedFromBrief(gatherProposal);
+            mind.ApplyUpdate("核实到西安周六0-8度", new[] { "城市：西安", "周六天气：晴 0~8℃" }, new string[0]);
+            Check(mind.Facts.Count == 2 && mind.Unknowns.Count == 0 && mind.FormatFactsForWorker().Contains("西安"),
+                "ReasoningState tracks verified facts and resolves prerequisites");
+            try
+            {
+                Vision.Parse(WrapResp("{\"message\":\"写两行\",\"action\":{\"kind\":\"type\",\"text\":\"第一行\\n第二行\"}}"), false);
+                throw new Exception("multiline type must be rejected");
+            }
+            catch (Vision.InvalidStep ex) { Check(ex.Violation == "type_multiline", "multiline type reason tag"); }
+            try
+            {
+                Vision.Parse(WrapResp("{\"message\":\"写长文\",\"action\":{\"kind\":\"type\",\"text\":\"" + new string('a', 520) + "\"}}"), false);
+                throw new Exception("oversized type must be rejected");
+            }
+            catch (Vision.InvalidStep ex) { Check(ex.Violation == "type_too_long", "oversized type reason tag"); }
+            foreach (string bad in new[] { ",\"plan\":\"重复\"}", ",\"outcomes\":[\"重复项\",\"重复项\"]}",
+                ",\"alternative\":{\"kind\":\"key\"}}", ",\"outcomes\":[\"一\",\"二\",\"三\",\"四\",\"五\",\"六\",\"七\"]}" })
+                Reject(() => GoalStart.Parse(WrapResp(goodPlan.Replace("}",bad)), new[] { "浏览器" }), "invalid planning context");
+            Check(GoalStart.Parse(WrapResp(goodPlan), new[] { "浏览器" }).App == "浏览器", "strict app choice");
+            Reject(() => GoalStart.Parse(WrapResp(goodPlan), new[] { "计算器" }), "unavailable application");
+            Reject(() => GoalStart.Parse(WrapResp(goodPlan.Replace("浏览器","https://example.com")), new[] { "浏览器" }), "raw URL");
+            Reject(() => GoalStart.Parse(WrapResp(goodPlan.Replace("}", ",\"action\":{\"kind\":\"click\"}}")), new[] { "浏览器" }), "extra action");
+            Reject(() => GoalStart.Parse(WrapResp(goodPlan.Replace("浏览器","powershell")), new[] { "powershell" }), "blocked program");
+            Check(GoalStart.Matches("浏览器","msedge") && GoalStart.Matches("浏览器","chrome") &&
+                GoalStart.Matches("系统设置","SystemSettings") && !GoalStart.Matches("系统设置","ApplicationFrameHost") &&
+                !GoalStart.Matches("浏览器","notepad") && !GoalStart.Matches("浏览器","edge-helper") &&
+                !GoalStart.Matches("文件资源管理器","") && !GoalStart.Matches("记事本","cmd"), "verify a real target process");
             TestApiAccessAndMemoryHardening();
             TestOpenEndedAutonomousIntent();
             TestVisionSmallAndSummaryCardSchema();

@@ -43,6 +43,18 @@ namespace KoePilot.Windows
 
         internal static void RunUnit()
         {
+            var launchBudget = new LongHorizonEngine();
+            launchBudget.BeginTurn();
+            launchBudget.Dispatched("open_app", "opened");
+            launchBudget.Observe(DualBrainTests.MakeFrame(1));
+            Check(launchBudget.RecentProgress == 1 && !launchBudget.RecoveryDue && !launchBudget.Stalled,
+                "verified goal launch from no window must count as progress, not stagnant");
+            launchBudget.BeginTurn();
+            launchBudget.Dispatched("type", "settled");
+            launchBudget.Observe(DualBrainTests.MakeFrame(1));
+            Check(launchBudget.RecentProgress == 2 && !launchBudget.RecoveryDue && !launchBudget.Stalled,
+                "locally settled typing must count as progress even when whole-screen thumbnail looks similar");
+
             var budget = new LongHorizonEngine();
             budget.Observe(DualBrainTests.MakeFrame(0));
             Check(budget.Limit == 26 && !budget.ReviewDue && budget.Used == 0, "base allowance");
@@ -105,6 +117,18 @@ namespace KoePilot.Windows
                 LongHorizonEngine.NeedsAudit("刚才没完成，请重新检查",new LiveTaskCheckpoint()) &&
                 LongHorizonEngine.NeedsAudit("核对设置",new LiveTaskCheckpoint { AuditPending = true }), "audit routing");
             var checklist = new GoalChecklist();
+            var state = new LiveTaskState();
+            var job = state.Begin(Guid.NewGuid(), "整理清单", "整理清单");
+            job.Brief = new GoalStart { Outcomes = new[] { "甲项", "乙项" } };
+            job.Outcomes.Add("乙项");
+            job.RememberReview(PostBurstReflection.Parse(Progress, false, new string[0]));
+            state.RequestPause();
+            state.Finish(job.Id, RunOutcomeState.Stopped, "暂停", 20);
+            var again = state.Begin(Guid.NewGuid(), job.Goal, "继续", isResume:true);
+            Check(again.AuditItems().Length == 2 && again.Reviews.Count == 1, "resume keeps all planned items, no duplicates");
+            Reject(Verified.Replace("}", ",\"proofs\":[\"乙项已生效\"]}"), true, again.AuditItems());
+            state.Steer(again.Id, "换成另一份清单");
+            Check(again.AuditItems().Length == 0 && again.Reviews.Count == 0, "no stale contract after explicit steer");
             Check(checklist.Check(new AgentAction { Kind = "done", Outcomes = new[] { "甲", "甲" } }) != null &&
                 !checklist.HasOutcomes, "invalid checklist must not partially pin a goal");
             Console.WriteLine("Horizon: progress, cycles, cap, steering, selective audits, strict read-only protocol passed.");
@@ -134,6 +158,12 @@ namespace KoePilot.Windows
                 using (var controller = new PanelController(path))
                 {
                     var handle = notepad ? Desktop.Foreground() : IntPtr.Zero;
+                    if (!notepad)
+                    {
+                        controller.ArmHardwareTakeover = false;
+                        controller.View.ShowActivated = controller.View.IsHitTestVisible = false;
+                        controller.View.Opacity = 0;
+                    }
                     controller.Start();
                     app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)(async () => {
                         int code = 1;
@@ -239,6 +269,58 @@ namespace KoePilot.Windows
                 costs.TotalCompletion - initial.TotalCompletion == 640, "charge all steps and reviews exactly once");
             Console.WriteLine("Horizon: extended beyond step 26, completed at 28 after an independent audit.");
 
+            // Count the initial app launch against the same budget. No screenshot
+            // may be requested until the launch has produced a usable window.
+            int launches = 0, plans = 0;
+            bool retainedPlan = false, sawAuditItems = false;
+            actions = reviews = audits = 0;
+            var capture = controller.CaptureTask;
+            var launch = controller.LaunchGoalApp;
+            controller.NeedsGoalStart = () => launches == 0;
+            controller.LaunchGoalApp = (app, ct) => {
+                Check(app == "浏览器" && plans == 1 && actions == 0, "first action must follow the text-only plan");
+                Interlocked.Increment(ref launches);
+                return Task.FromResult(true);
+            };
+            controller.CaptureTask = (edge, ct, hwnd, goal) => {
+                Check(launches == 1, "premature capture or repeated launch");
+                return capture(edge, ct, hwnd, goal);
+            };
+            try
+            {
+                server.Reply = body => {
+                    if (body.Contains("goal_start"))
+                    {
+                        Interlocked.Increment(ref plans);
+                        return "{\"app\":\"浏览器\",\"plan\":\"查找资料并逐页核对，一直检查到末页\"," +
+                            "\"assumptions\":\"优先公开版\",\"alternative\":\"备用分页索引\",\"outcomes\":[\"目录完整性\",\"末页统计\"]}";
+                    }
+                    if (body.Contains("post_burst_reflection"))
+                        return Interlocked.Increment(ref reviews) == 1 ? Progress.Replace("新页码", "首段编号") : Progress;
+                    if (body.Contains("done_audit"))
+                    {
+                        sawAuditItems = body.Contains("目录完整性") && body.Contains("末页统计");
+                        Interlocked.Increment(ref audits);
+                        return Verified.Replace("}", ",\"proofs\":[\"目录显示共二十七页\",\"末页汇总有总计行\"]}");
+                    }
+                    if (actions == 26) retainedPlan = body.Contains("优先公开版") && body.Contains("备用分页索引") && body.Contains("首段编号");
+                    return actions < 26 ? Click(actions) : Done;
+                };
+                controller.LaunchAutoGoal("帮我查找资料并依次核对每一页，直到末页");
+                cp = await Finished(controller);
+                Check(cp.Phase == LiveTaskPhase.Completed && cp.Steps == 28 && cp.StepLimit == 34 &&
+                    cp.EffectCount == 27 && cp.InAppEffectCount == 26 && launches == 1 && actions == 26 &&
+                    plans == 1 && reviews == 3 && audits == 1 && !cp.AuditPending, "no-window horizon: " + cp.Phase + " " + cp.Result);
+                Check(retainedPlan && sawAuditItems, "initial criteria and first review must survive beyond rolling history");
+                Console.WriteLine("Horizon from no window: 1 plan/launch + 26 simulated clicks + verified completion at step 28; 3 reviews, 2 distinct proofs in 1 audit.");
+            }
+            finally
+            {
+                controller.NeedsGoalStart = null;
+                controller.LaunchGoalApp = launch;
+                controller.CaptureTask = capture;
+            }
+
             actions = reviews = audits = 0;
             bool resume = false, sawCheckpoint = false;
             server.Reply = body => {
@@ -296,10 +378,20 @@ namespace KoePilot.Windows
                 frame.Jpeg = jpeg;
                 return frame;
             };
-            server.Reply = body => Click(actions);
+            int earlyReviews = 0;
+            bool changedStrategy = false;
+            server.Reply = body => {
+                if (body.Contains("post_burst_reflection")) {
+                    Interlocked.Increment(ref earlyReviews);
+                    return Progress.Replace("progress", "replan").Replace("还需核对末页", "分页未生效");
+                }
+                if (actions == 3) changedStrategy = body.Contains("分页未生效");
+                return Click(actions);
+            };
             controller.LaunchAutoGoal("依次查看各项状态");
             cp = await Finished(controller);
             Check(cp.Phase == LiveTaskPhase.Paused && actions == 6 && cp.Steps == 6, "static UI triggers early stop");
+            Check(earlyReviews == 1 && changedStrategy, "review stagnant screen once, before the fourth action");
 
             actions = 0;
             server.Reply = body => body.Contains("done_audit") ? Click(5) : Done;
@@ -331,6 +423,7 @@ namespace KoePilot.Windows
             controller.LaunchAutoGoal(cp.Goal, true);
             cp = await Finished(controller);
             Check(cp.Resumable && cp.Outcomes.Count == 2 && cp.AuditPending && audits == 2, "resume cannot silently drop proofs");
+            Console.WriteLine("Horizon expected rejection: withheld evidence blocked an incomplete claim; checklist retained.");
             server.Reply = body => body.Contains("done_audit") ?
                 Verified.Replace("}", ",\"proofs\":[\"已开启标记可见\",\"已更新日期可见\"]}") : items;
             controller.LaunchAutoGoal(cp.Goal, true);

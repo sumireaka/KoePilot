@@ -265,12 +265,17 @@ namespace KoePilot.Windows
             var watch=Stopwatch.StartNew();
             bool navigation=before.ActiveBatch==null && ActionTempo.Navigation(action);
             var state=new Reaction(kind,before.Motion,ActionFeedback.TimerMask(before),before.Speed,navigation);
-            if (frames!=null)
+            bool allowStream = kind != "search" && kind != "open_app" && kind != "open_url";
+            if (frames != null)
             {
-                string feedback=frames.Observe(before,state,watch,navigation);
-                if (feedback!=null) return feedback;
-                // A target transition invalidates earlier samples.
-                state=new Reaction(kind,before.Motion,ActionFeedback.TimerMask(before),before.Speed,navigation);
+                if (!allowStream) frames.Invalidate();
+                else
+                {
+                    string feedback = frames.Observe(before, state, watch, navigation);
+                    if (feedback != null) return feedback;
+                    // A target transition invalidates earlier samples.
+                    state = new Reaction(kind, before.Motion, ActionFeedback.TimerMask(before), before.Speed, navigation);
+                }
             }
             var last=before.CapturedForeground;
             Rectangle r=before.Bounds;

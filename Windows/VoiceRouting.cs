@@ -594,6 +594,7 @@ namespace KoePilot.Windows
             }
             if (SkydiveVoice.IsStopCommand(text) || SpokenRevision.Finish(text) || SpeechReleaseGate.IsPoliteOrLiveStop(text))
             {
+                ClearPendingDetail();
                 refused=true;
                 pendingDanglingCondition="";
                 recentScrollMemory.Clear();
@@ -643,6 +644,7 @@ namespace KoePilot.Windows
             }
             if (Utterance.Refusal(text))
             {
+                ClearPendingDetail();
                 refused=true;
                 if (stage==Stage.AutoRun) StopAutoTask("");
                 RouteHint("已听到取消或否定指令，没有继续操作。","negative",false);
@@ -697,6 +699,11 @@ namespace KoePilot.Windows
             {
                 var joined=PlaybackCommand.CompleteLead(lead,text);
                 if (joined!=null) text=currentTurnTranscript=liveUserLine=latestSpokenGoal=joined;
+            }
+            if (TryGoalDetail(text))
+            {
+                routed = protectResult = true;
+                return;
             }
             string correlatedGoal, correlationHint;
             if (prefs.Ready() && workingMemory.TryCorrelateFollowUp(text, out correlatedGoal, out correlationHint))

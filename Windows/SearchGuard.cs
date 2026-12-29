@@ -39,8 +39,14 @@ namespace KoePilot.Windows
         internal static bool IsBrowserNewTabTitle(string title)
         {
             string t = (title ?? "").Trim();
+            if (t.StartsWith("屏幕 · ", StringComparison.Ordinal)) t = t.Substring(5).Trim();
+            t = Regex.Replace(t, @"[\u200B-\u200F\uFEFF]", "");
             if (t.Length == 0) return false;
-            return Regex.IsMatch(t, @"^(?:新标签页|新分頁|新建标签页|起始页|主页|New\s+Tab|Start\s+Page)(?:\s*[-—–·|]\s*(?:Microsoft\s+Edge|Edge|Google\s+Chrome|Chrome|Brave|Firefox|Mozilla\s+Firefox|Opera|Vivaldi|UC浏览器|QQ浏览器|360.*))?$",
+            return Regex.IsMatch(t,
+                @"^(?:新标签页|新分頁|新建标签页|起始页|主页|New\s+Tab|Start\s+Page)" +
+                @"(?:\s+(?:和另外\s*\d+\s*个页面|and\s+\d+\s+more\s+pages?))?" +
+                @"(?:\s*[-—–·|]\s*[^-—–·|]{1,32})?" +
+                @"(?:\s*[-—–·|]\s*(?:Microsoft\s+Edge|Edge|Google\s+Chrome|Chrome|Brave|Firefox|Mozilla\s+Firefox|Opera|Vivaldi|UC浏览器|QQ浏览器|360.*))?$",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 

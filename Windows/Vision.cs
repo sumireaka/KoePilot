@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -91,7 +92,7 @@ namespace KoePilot.Windows
             "click / double_click / right_click / move（x,y，可选 label；点击很窄或密集的小按钮/开关/复选框时可附 small:true 触发局部放大二次精定位）；" +
             "click_element（id 对应上下文控件列表 #编号）；" +
             "drag（x,y,x2,y2）；scroll（x,y,delta，向上 1..5，向下 -1..-5）；" +
-            "type（输入单行纯文本 text，最多 500 字符，不含换行符；可选附 x,y 先点击聚焦目标输入框，可选 clear:true 先清空旧文字，可选 enter:true 输入后按回车；多行写作时每步输入一行并配 enter:true 或下一步 key=\"enter\"）；" +
+            "type（输入单行纯文本 text，最多 500 字符，不含换行符；若记事本或文档编辑区已聚焦准备在光标处续写下一行，严禁再附带 x,y 坐标（否则点击会把光标移回前文中间导致段落插错行！），直接输出 {\"kind\":\"type\",\"text\":\"...\",\"enter\":true}；仅首次聚焦或切换输入框时附 x,y 点击，可选 clear:true 清空旧文字，可选 enter:true 回车）；" +
             "key（key 限允许的快捷键，含单键 a-z/0-9/[]-=,./;'`、shift+字母数字、enter/tab/space/方向键/f1..f12/ctrl+常用组合等，可选 hold_ms 25..2500 长按；禁止 win+r、alt+f4、ctrl+v）；" +
             "follow（仅用于自主移动的视觉目标持续跟随，如移动按钮/滑块/画布目标：x,y 为中心坐标，w,h 完整包住刚性移动目标轮廓，hold 默认 true 自动按下左键并持续追踪，无需先发 mouse_down；duration_ms 200..30000；严禁用于静态按钮或普通拖拽）；" +
             "search（text 与 scope：page=在当前网页或桌面客户端内的搜索框搜索[**强烈推荐同时给出截图中搜索框的 x,y 坐标**，本机会自动避让悬浮条、点击搜索框、清空旧词、输入新词并回车！]，app=在桌面应用内搜索[建议给搜索框 x,y]，web=仅全网浏览器地址栏搜索，navigate=访问网址。web 和 navigate 禁止填 x、y、site。**单步在腾讯视频/B站/抖音/音乐软件/网页内部或当前界面可见搜索框搜内容，用带 x,y 坐标的 search(scope=\"page\") 或分步 click+type(clear:true,enter:true)！**）；" +
@@ -370,6 +371,36 @@ namespace KoePilot.Windows
                 m.StartsWith("qwen-vl", StringComparison.Ordinal) || m.StartsWith("qwq", StringComparison.Ordinal);
         }
 
+        // Limit the changed transport parameters to the native DashScope
+        // chat endpoint and known hybrid, multimodal planner models.
+        internal static bool SupportsPlanThinking(Uri url, string model)
+        {
+            return url != null && url.Scheme == Uri.UriSchemeHttps && !LocalHost(url) && StreamEnabled(url, model) &&
+                Regex.IsMatch((model ?? "").Trim(), @"^qwen(?:3\.[567]-plus|4-max)(?:-\d{4}-\d\d-\d\d)?$",
+                    RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+        }
+
+        internal static void ConfigurePlanThinking(Dictionary<string, object> options, string model = null, bool focused = false)
+        {
+            string m = (model ?? "").Trim().ToLowerInvariant();
+            int budget;
+            if (focused)
+            {
+                budget = m.StartsWith("qwen3.5-plus", StringComparison.Ordinal) ? 96 : 128;
+            }
+            else
+            {
+                budget = m.StartsWith("qwen3.5-plus", StringComparison.Ordinal) ? 384 :
+                    (m.StartsWith("qwen3.6-plus", StringComparison.Ordinal) || m.StartsWith("qwen3.7-plus", StringComparison.Ordinal)) ? 512 : 768;
+            }
+            options["enable_thinking"] = true;
+            options["thinking_budget"] = budget;
+            options["max_tokens"] = focused ? 1024 : 2048;
+            // Some hybrid models reject JSON mode during reasoning. The
+            // response still passes through the strict role-specific parser.
+            options.Remove("response_format");
+        }
+
         // Standalone multi-image "look back" turn. Earlier frames are attached
         // oldest-to-newest before the current frame; the reply still uses the
         // normal one-action JSON schema on the current screen's grid.
@@ -401,7 +432,8 @@ namespace KoePilot.Windows
             byte[] jpeg, string instruction, string context, string prompt, CancellationToken token,
             bool disableThinking = false, SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
             string[] extraImageLabels = null, int? maxTokens = null, string reasoningEffort = null,
-            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null)
+            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null, bool planThinking = false,
+            bool focusedThinking = false)
         {
             token.ThrowIfCancellationRequested();
             Uri url = Endpoint(endpoint);
@@ -419,28 +451,79 @@ namespace KoePilot.Windows
                 if (earlierImages.Length > 0 && (extraImageLabels == null || extraImageLabels.Length == 0))
                     session = null;
             }
-            string key = (apiKey ?? "").Trim();
-            foreach (char c in key)
-                if (c < 33 || c > 126) throw new ArgumentException("API Key 格式有误，请检查空格和换行。");
-
+            string key = CheckedKey(apiKey);
             bool sendNoThink = disableThinking && String.IsNullOrEmpty(reasoningEffort) && SupportsEnableThinkingFlag(url, model);
             bool sendJsonFormat = !LocalHost(url);
             bool stream = StreamEnabled(url, model);
             CostLedger.Current.CheckBudget();
             return await SendChatOnceAsync(url, model.Trim(), key, jpeg, instruction, context, prompt, sendNoThink, sendJsonFormat, stream,
-                token, session, earlierImages, batch, extraImageLabels, maxTokens, reasoningEffort, coordSpace, previousImage).ConfigureAwait(false);
+                token, session, earlierImages, batch, extraImageLabels, maxTokens, reasoningEffort, coordSpace, previousImage,
+                planThinking && SupportsPlanThinking(url, model), focusedThinking).ConfigureAwait(false);
+        }
+
+        static string CheckedKey(string apiKey)
+        {
+            string key = (apiKey ?? "").Trim();
+            foreach (char c in key)
+                if (c < 33 || c > 126) throw new ArgumentException("API Key 格式有误，请检查空格和换行。");
+            return key;
+        }
+
+        // No frame, history, KV prefix or batch. Ordinary visual calls still require a valid image.
+        internal static Task<string> PlanGoalAsync(Preferences prefs, string goal, string choices, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            bool dual = prefs.DualEnabled;
+            Uri endpoint = Endpoint(dual ? prefs.DirectorUrl : prefs.Url);
+            string model = (dual ? prefs.DirectorModel : prefs.Model) ?? "";
+            string key = CheckedKey(dual ? prefs.DirectorKey : prefs.Key);
+            if (String.IsNullOrWhiteSpace(model) || model.Length > 256) throw new ArgumentException("请填写规划模型 ID。");
+            CostLedger.Current.CheckBudget();
+            return SendChatOnceAsync(endpoint, model.Trim(), key, null, goal, choices, EffectivePrompt(GoalStart.Prompt),
+                SupportsEnableThinkingFlag(endpoint, model), !LocalHost(endpoint), StreamEnabled(endpoint, model),
+                token, maxTokens: 1024, planThinking: SupportsPlanThinking(endpoint, model),
+                focusedThinking: !DualBrain.RequiresPlan(goal));
+        }
+
+        // Text-only web-augmented factual research via DashScope native enable_search.
+        // Never sends screenshots, never dispatches desktop input, billed via CostLedger.
+        internal static async Task<string> ResearchAsync(Preferences prefs, string query, string context, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            bool dual = prefs.DualEnabled;
+            Uri endpoint = Endpoint(dual ? prefs.DirectorUrl : prefs.Url);
+            string model = (dual ? prefs.DirectorModel : prefs.Model) ?? "";
+            string key = CheckedKey(dual ? prefs.DirectorKey : prefs.Key);
+            if (String.IsNullOrWhiteSpace(model) || model.Length > 256) throw new ArgumentException("请填写规划模型 ID。");
+            CostLedger.Current.CheckBudget();
+            const string researchPrompt =
+                "你是 KoePilot 的只读事实调研模块。请结合联网检索直接输出紧凑、准确的客观事实纯文本（禁止 Markdown 标题、表格、加粗星号、寒暄或反问），" +
+                "优先把用户问到的具体日期、气温、降水、时长、难度、开放时间或平台名称放在最前面。严格控制在 350 字以内。";
+            bool allowSearch = endpoint.Scheme == Uri.UriSchemeHttps && !LocalHost(endpoint) && StreamEnabled(endpoint, model);
+            string raw = await SendChatOnceAsync(endpoint, model.Trim(), key, null, query, context, researchPrompt,
+                SupportsEnableThinkingFlag(endpoint, model), false, StreamEnabled(endpoint, model),
+                token, maxTokens: 1024, planThinking: false, focusedThinking: false, enableSearch: allowSearch).ConfigureAwait(false);
+            return Content(raw, true);
         }
 
         static async Task<string> SendChatOnceAsync(Uri url, string model, string key, byte[] jpeg,
             string instruction, string context, string prompt, bool sendNoThink, bool sendJsonFormat, bool stream, CancellationToken token,
             SharedVisionKVSession session = null, byte[][] earlierImages = null, ActionBatch batch = null,
             string[] extraImageLabels = null, int? maxTokens = null, string reasoningEffort = null,
-            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null)
+            CoordinateSpace coordSpace = CoordinateSpace.Norm1000, byte[] previousImage = null, bool planThinking = false,
+            bool focusedThinking = false, bool enableSearch = false)
         {
             var json = Json();
             string userText = json.Serialize(new { 本轮用户目标 = instruction, 历史资料 = context ?? "" });
             object[] messages;
-            if (session != null)
+            if (jpeg == null)
+            {
+                messages = new object[] {
+                    new { role = "system", content = prompt },
+                    new { role = "user", content = userText }
+                };
+            }
+            else if (session != null)
             {
                 messages = session.BuildChatMessages(prompt, SharedVisionKVSession.SignatureFor(url, model, prompt, coordSpace),
                     userText, jpeg, earlierImages, extraImageLabels, previousImage);
@@ -500,6 +583,16 @@ namespace KoePilot.Windows
             }
             if (sendJsonFormat) payload["response_format"] = new { type = "json_object" };
             if (stream) payload["stream_options"] = new { include_usage = true };
+            if (planThinking)
+            {
+                ConfigurePlanThinking(payload, model, focusedThinking);
+                usedBudget = (int)payload["max_tokens"];
+            }
+            if (enableSearch)
+            {
+                payload["enable_search"] = true;
+                payload["search_options"] = new Dictionary<string, object> { { "forced_search", true } };
+            }
             string body = json.Serialize(payload);
 
             double retryBudget = 4.0;
@@ -535,9 +628,10 @@ namespace KoePilot.Windows
                                 {
                                     throw new HttpRejectedException(code, ServiceError(code).Message);
                                 }
-                                if (limited == null && (stream || sendJsonFormat) && (code == 400 || code == 422))
+                                if (limited == null && (stream || sendJsonFormat || planThinking || enableSearch) && (code == 400 || code == 422))
                                 {
                                     response.Dispose();
+                                    if (planThinking || enableSearch) CostLedger.Current.CheckBudget();
                                     return await SendChatOnceAsync(url, model, key, jpeg, instruction, context, prompt, sendNoThink, false, false,
                                         token, session, earlierImages, batch, extraImageLabels, maxTokens, reasoningEffort, coordSpace, previousImage).ConfigureAwait(false);
                                 }
@@ -606,13 +700,15 @@ namespace KoePilot.Windows
         internal class InvalidStep : InvalidOperationException
         {
             public string Shape = "";
+            public string Violation = "";
             public InvalidStep() : base("模型未返回可验证的单步动作。已停止，可点此修改指令。") { }
+            public InvalidStep(string violation, bool isViolation) : base("模型未返回可验证的单步动作。已停止，可点此修改指令。") { Violation = violation ?? ""; }
             protected InvalidStep(string message) : base(message) { }
         }
 
-        private static InvalidOperationException Invalid()
+        private static InvalidOperationException Invalid(string violation = "")
         {
-            return new InvalidStep();
+            return String.IsNullOrEmpty(violation) ? new InvalidStep() : new InvalidStep(violation, true);
         }
 
         internal static Dictionary<string, object> ReadObject(string json)
@@ -1251,7 +1347,7 @@ namespace KoePilot.Windows
                     {
                         a.Key = NormalizeKeyName(Required<string>(map, "key"));
                     }
-                    if (!KeySet.Contains(a.Key)) throw Invalid();
+                    if (!KeySet.Contains(a.Key)) throw Invalid("key_unsupported:" + Timeline.Redact(a.Key, 40));
                     expected++;
                     if (map.ContainsKey("hold_ms"))
                     {
@@ -1264,7 +1360,10 @@ namespace KoePilot.Windows
                 case "type":
                     if (guideOnly) throw Invalid();
                     a.Text = Required<string>(map, "text");
-                    if (a.Text.Length == 0 || a.Text.Length > 500 || UnsafeDisplay(a.Text, false)) throw Invalid();
+                    if (a.Text.Length == 0) throw Invalid("type_empty");
+                    if (a.Text.IndexOfAny(new[] { '\r', '\n', '\u2028', '\u2029' }) >= 0) throw Invalid("type_multiline");
+                    if (a.Text.Length > 500) throw Invalid("type_too_long");
+                    if (UnsafeDisplay(a.Text, false)) throw Invalid("type_unsafe");
                     expected++;
                     if (map.ContainsKey("x") || map.ContainsKey("y"))
                     {
@@ -1286,7 +1385,7 @@ namespace KoePilot.Windows
                     break;
                 default: throw Invalid();
             }
-            if (map.Count != expected) throw Invalid();
+            if (map.Count != expected) throw Invalid("extra_fields");
             return new Decision { Message = message, Action = a };
         }
 
@@ -1303,7 +1402,7 @@ namespace KoePilot.Windows
             return new[] { x1, y1, x2, y2 };
         }
 
-        static string[] StringList(Dictionary<string, object> map, string key, int maxItems, int maxChars)
+        internal static string[] StringList(Dictionary<string, object> map, string key, int maxItems, int maxChars)
         {
             var raw = Required<object[]>(map, key);
             if (raw.Length > maxItems) throw Invalid();

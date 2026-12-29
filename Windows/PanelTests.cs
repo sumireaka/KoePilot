@@ -42,6 +42,9 @@ namespace KoePilot.Windows
                 using (var controller = new PanelController(path))
                 {
                     int confirmPrompts = 0;
+                    controller.ArmHardwareTakeover = false;
+                    controller.View.ShowActivated = controller.View.IsHitTestVisible = false;
+                    controller.View.Opacity = 0;
                     FakeRtcBridge fakeBridge = null;
                     int captureThread=0;
                     // Panel integration is a localhost-only fixture. Never capture real

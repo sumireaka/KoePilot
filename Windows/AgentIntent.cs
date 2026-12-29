@@ -9,7 +9,7 @@ namespace KoePilot.Windows
     {
         static readonly Regex Outcome = new Regex(
             @"(?:找|查|搜|挑|选|筛|推荐|物色|收集|调研|调查|研究|制作|整理|归纳|整理出|写一份|做一份|生成|制定|规划).{0,60}(?:入门|合适|适合|最好|最优|靠谱|质量|评分|零基础|优先|评价|口碑|讲得|免费|最新|教程|资料|攻略|方案|候选|文档|报告|清单|表格|笔记|到桌面|记事本|几款|[两三四五六七八九\d]+(?:个|款|份|种|篇|条|家|门))|" +
-            @"(?:排查|诊断|调查一下|检查一下|检查下|帮我看看|解决|修复|处理).{0,35}(?:电脑|系统|卡顿|内存|磁盘|网络|报错|原因|失败|进程|问题|异常|故障|连不上|打不开)|" +
+            @"(?:排查|诊断|调查一下|检查一下|检查下|帮我看看|解决|修复|处理).{0,35}(?:电脑|系统|卡顿|内存|磁盘|网络|报错|原因|失败|进程|问题|异常|故障|连不上|打不开|目录|文件夹|最近.{0,8}文件)|" +
             @"(?:帮我|替我|给我|请你|我要|我想).{0,20}(?:找个|找一|挑个|选个|安排|调研|收集|整理|筛选|分析并)|" +
             @"(?:查|搜|找|读|收集|总结|比较|对比).{1,90}(?:写进|写到|记到|存到|保存|整理|选出|挑出|做成|生成|并(?:播放|打开|记录|写入))|" +
             @"\b(research|investigate|shortlist|troubleshoot|find (?:a|the) best)\b",
@@ -50,10 +50,24 @@ namespace KoePilot.Windows
             @"(?:查下|查一下|看看).{1,30}(?:适不适合|要不要带|需要注意|注意事项|开放时间|营业时间|票价|价格|天气|雪况|路况)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(80));
 
+        // A named work can be a complete request even without an episode number.
+        // Leave "下一集", "当前视频" and conversational questions to their existing routes.
+        static readonly Regex NamedMedia = new Regex(
+            @"^(?:我想要?|我要|帮我|请帮我|给我)(?:看|听|播放)\s*(?:《[^《》\r\n]{1,70}》|[「“][^」”\r\n]{1,70}[」”])(?:[，, ]*(?:第[零一二两三四五六七八九十百\d]+[集期话季]|全屏播放))*[。！! ]*$",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(80));
+
+        // Require an addressed task and an object. A bare mood or preference
+        // in ordinary speech must not grant desktop control.
+        static readonly Regex PreferenceGoal = new Regex(
+            @"^(?:请|麻烦你?)?(?:你?帮我|替我|给我|我想要?|我要)(?:挑|选|找|物色|准备|策划|安排|规划)" +
+            @"(?:一?[个台件款本些份套部条家]|几[个台件款本份套部条家]|点|一趟|一次).{2,90}$",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(80));
+
         internal static bool OutcomeGoal(string text)
         {
             return !String.IsNullOrWhiteSpace(text) && text.Length <= 2000 &&
-                (Outcome.IsMatch(text) || Discovery.IsMatch(text) || Deliverable(text) || AutonomousScenario.IsMatch(text));
+                (Outcome.IsMatch(text) || Discovery.IsMatch(text) || Deliverable(text) ||
+                 AutonomousScenario.IsMatch(text) || NamedMedia.IsMatch(text) || PreferenceGoal.IsMatch(text));
         }
 
         internal static bool Pause(string text)
@@ -126,7 +140,7 @@ namespace KoePilot.Windows
             if (Regex.IsMatch(s, @"^(?:如果|假如|假设|为什么|如何|怎么|你觉得|教我|告诉我|你会|你能做|介绍|解释|聊聊|请问|我刚才|我已经|什么是|怎样)|(?:了吗|过吗|了没)[?？。]*$")) return false;
             bool addressed = Regex.IsMatch(s, @"^(?:请|麻烦|帮我|给我|替我|能不能帮我|你帮我|我想让你|我需要你|我要你|可以帮我|你能帮我|koepilot|小助手)", RegexOptions.IgnoreCase);
             if (Utterance.IsQuestion(s) && !(addressed && OutcomeGoal(s))) return false;
-            return addressed || Deliverable(s) || AutonomousScenario.IsMatch(s) || Utterance.Direct(s) ||
+            return addressed || Deliverable(s) || AutonomousScenario.IsMatch(s) || PreferenceGoal.IsMatch(s) || Utterance.Direct(s) ||
                 Regex.IsMatch(s, @"^(?:去|在|从|到|先|依次|分别|搜索|搜一下|搜一搜|查一查|找一找|找找|找|查|挑|选一选|物色|推荐|选出|收集|调研|排查|对比|比较|整理|规划|制定|制作|生成|写一份|做一份|我想找|我要找|research\b|find\b|compare\b)", RegexOptions.IgnoreCase);
         }
     }

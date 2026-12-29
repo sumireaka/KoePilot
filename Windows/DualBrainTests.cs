@@ -208,6 +208,8 @@ namespace KoePilot.Windows
             TestUnchangedRepeatReplanAndCompleteGuard();
             TestSlowTimeoutAndBadSchemaFallback();
             TestReplanLimit();
+            TestNotDispatchedFailureAndInitialReplan();
+            TestObservedChangeAllowsStageAdvanceOnSimilarFullFrame();
         }
 
         static void TestPlanSurvivesRapidSteps()
@@ -589,8 +591,8 @@ namespace KoePilot.Windows
                 fast.Enqueue("{\"message\":\"开始\",\"action\":{\"kind\":\"point\",\"x\":80,\"y\":80}}", 80);
                 slow.Enqueue(initPlan);
 
-                // Steps 2, 3, 4: each triggers a replan (reviewing == true so DualBrain always waits for slow).
-                for (int i = 0; i < 3; i++)
+                // Steps 2..6: four replans allowed, fifth blocked by MaxReplans=4.
+                for (int i = 0; i < 5; i++)
                 {
                     fast.Enqueue("{\"message\":\"尝试\",\"action\":{\"kind\":\"point\",\"x\":" + (100 + i * 50) + ",\"y\":100}}");
                     slow.Enqueue(replan);
@@ -604,12 +606,71 @@ namespace KoePilot.Windows
                 {
                     var d0 = brain.AskAsync(MakeFrame(9), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
                     Check(d0.Action.Kind == "point" && brain.PlanSummary.Contains("步骤"), "initial plan installed");
-                    var d1 = brain.AskAsync(MakeFrame(10), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
-                    Check(d1.Action.Kind == "point" && brain.Status == "慢脑调整路径", "replan 1 ok");
-                    var d2 = brain.AskAsync(MakeFrame(11), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
-                    Check(d2.Action.Kind == "point" && brain.Status == "慢脑调整路径", "replan 2 ok");
-                    var d3 = brain.AskAsync(MakeFrame(12), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
-                    Check(d3.Action.Kind == "ask" && brain.Status == "暂停重规划", "replan limit enforced");
+                    for (int r = 1; r <= 4; r++)
+                    {
+                        var dr = brain.AskAsync(MakeFrame(9 + r), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
+                        Check(dr.Action.Kind == "point" && brain.Status == "慢脑调整路径" && brain.ReplanCount == r, "replan " + r + " ok");
+                    }
+                    var d5 = brain.AskAsync(MakeFrame(14), "先做A再做B", "", true, CancellationToken.None).GetAwaiter().GetResult();
+                    Check(d5.Action.Kind == "ask" && brain.Status == "暂停重规划", "replan limit enforced");
+                }
+            }
+        }
+
+        static void TestNotDispatchedFailureAndInitialReplan()
+        {
+            using (var fast = new MockChatServer())
+            using (var slow = new MockChatServer())
+            {
+                const string goal = "我想看《死亡笔记》第一集";
+                // Initial plan spelled "replan" when stages.Count == 0 must not consume a replan slot.
+                slow.Enqueue(Plan.Replace("\"plan\"", "\"replan\""));
+                fast.Enqueue("{\"message\":\"搜索\",\"action\":{\"kind\":\"search\",\"scope\":\"web\",\"text\":\"死亡笔记第一集\"}}");
+                // Step 2: previous step failed BEFORE dispatch (FocusChanged). Retrying the exact same search
+                // on the unchanged screen must succeed instead of falsely aborting as repeated ineffective action.
+                slow.Enqueue("{\"verdict\":\"continue\",\"feedback\":\"继续在地址栏搜索\"}");
+                fast.Enqueue("{\"message\":\"搜索\",\"action\":{\"kind\":\"search\",\"scope\":\"web\",\"text\":\"死亡笔记第一集\"}}");
+                var cfg = new Preferences { Url = fast.Url, Model = "fast", DualEnabled = true, DirectorUrl = slow.Url, DirectorModel = "director" };
+                using (var brain = new DualBrain(cfg, 3000))
+                {
+                    var d1 = brain.AskAsync(MakeFrame(20), goal, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(d1.Action.Kind == "search" && brain.ReplanCount == 0 && brain.TotalStages == 2,
+                        "initial visual plan spelled replan must not burn replan budget");
+                    brain.NotifyStepFailure("界面焦点切换中", notDispatched: true);
+                    var d2 = brain.AskAsync(MakeFrame(20), goal, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(d2.Action.Kind == "search" && fast.Calls == 2,
+                        "pre-dispatch failure must clear lastOperation so retry is not misclassified as repeat");
+
+                    // Step 3: browser tab navigated (Title changed) while pixels are still visually similar;
+                    // title change must NOT be classified as unchanged repeat.
+                    slow.Enqueue("{\"verdict\":\"continue\",\"feedback\":\"继续操作新页面\"}");
+                    fast.Enqueue("{\"message\":\"搜索\",\"action\":{\"kind\":\"search\",\"scope\":\"web\",\"text\":\"死亡笔记第一集\"}}");
+                    var navigated = MakeFrame(20);
+                    navigated.Title = "屏幕 · 《死亡笔记》全集 - Google Chrome";
+                    var d3 = brain.AskAsync(navigated, goal, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(d3.Action.Kind == "search" && fast.Calls == 3,
+                        "browser title navigation must break unchanged repeat guard");
+                }
+            }
+            // Verify Director cognitive blackboard (thought/facts/unknowns) and read-only gather verdict.
+            using (var fast = new MockChatServer())
+            using (var slow = new MockChatServer())
+            {
+                const string weekendGoal = "帮我安排个轻松点的周末";
+                slow.Enqueue("{\"verdict\":\"gather\",\"tool\":\"location_weather\",\"query\":\"\",\"feedback\":\"先查当前位置与周末天气\",\"thought\":\"安排周末必须先明确城市与天气\",\"unknowns\":[\"所在城市\",\"本周末天气\"]}");
+                slow.Enqueue("{\"verdict\":\"plan\",\"feedback\":\"结合西安0~8℃低温整理温暖低强度方案\",\"thought\":\"已核实西安低温，优先室内温暖放松\",\"facts\":[\"西安周六晴0~8℃\"],\"unknowns\":[],\"subgoals\":[{\"title\":\"核对去处\",\"instruction\":\"查看室内温暖书店开放时间\",\"verification\":\"开放时间可见\"}]}");
+                fast.Enqueue("{\"message\":\"打开页面\",\"action\":{\"kind\":\"open_url\",\"url\":\"https://www.bing.com\"}}");
+                var cfg = new Preferences { Url = fast.Url, Model = "fast", DualEnabled = true, DirectorUrl = slow.Url, DirectorModel = "director" };
+                using (var brain = new DualBrain(cfg, 3000))
+                {
+                    var g1 = brain.AskAsync(MakeFrame(30), weekendGoal, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(g1.Action.Kind == "gather" && g1.Action.Text == "location_weather" && fast.Calls == 0 && brain.OpenUnknowns.Count == 2,
+                        "director gather bypasses fast locator and records unresolved prerequisites");
+                    brain.RecordToolObservation("location_weather", "近似定位：陕西省西安市；周六晴 0~8℃");
+                    var g2 = brain.AskAsync(MakeFrame(31), weekendGoal, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(g2.Action.Kind == "open_url" && brain.KnownFacts.Count >= 1 && brain.OpenUnknowns.Count == 0 &&
+                        fast.LastBody.Contains("西安周六晴0~8℃"),
+                        "verified facts propagate continuously from director blackboard to worker");
                 }
             }
         }
@@ -705,6 +766,30 @@ namespace KoePilot.Windows
                     Check(d3.Action.Kind == "type" && slow.LastBody.Contains("课程甲30分钟") &&
                         fast.LastBody.Contains("课程甲30分钟") && brain.PlanSummary.Contains("1/1"),
                         "mid-task steer replanned cleanly while preserving stage evidence");
+                }
+            }
+        }
+
+        static void TestObservedChangeAllowsStageAdvanceOnSimilarFullFrame()
+        {
+            using (var fast = new MockChatServer())
+            using (var slow = new MockChatServer())
+            {
+                slow.Enqueue(Plan);
+                fast.Enqueue("{\"message\":\"写入第一段\",\"action\":{\"kind\":\"type\",\"text\":\"课程甲：免费入门\"}}");
+                slow.Enqueue(Advance);
+                fast.Enqueue("{\"message\":\"写入第二段\",\"action\":{\"kind\":\"type\",\"text\":\"课程乙：项目实战\"}}");
+
+                var p = new Preferences { Url = fast.Url, Model = "fast", DualEnabled = true, DirectorUrl = slow.Url, DirectorModel = "director" };
+                using (var brain = new DualBrain(p, 2500))
+                {
+                    var d1 = brain.AskAsync(MakeFrame(1), Job, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(d1.Action.Kind == "type" && brain.CurrentStageIndex == 1, "stage 1 typed");
+                    // Simulate AwaitReaction/TypedFeedback confirming local change even when coarse full-desktop Samples match.
+                    brain.NotifyStepObserved(true);
+                    var d2 = brain.AskAsync(MakeFrame(1), Job, "", false, CancellationToken.None, true).GetAwaiter().GetResult();
+                    Check(d2.Action.Kind == "type" && brain.CurrentStageIndex == 2 && brain.StageReceipts.Count == 1,
+                        "confirmed local observation allows Director stage advance even when whole-screen thumbnail is similar");
                 }
             }
         }

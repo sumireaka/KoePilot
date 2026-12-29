@@ -132,6 +132,8 @@ namespace KoePilot.Windows
         string runFailCategory = "";
 
         internal Func<Preferences, ILiveSession> LiveFactory;
+        internal Func<bool> NeedsGoalStart = null;
+        internal Func<string, CancellationToken, Task<bool>> LaunchGoalApp = GoalStart.LaunchAsync;
         internal Func<int, CancellationToken, IntPtr, string, DesktopFrame> CaptureTask = Desktop.CaptureScreen;
         internal Action<DesktopFrame, AgentAction, CancellationToken, IntPtr> DispatchTask = Desktop.ExecuteAuto;
         internal Func<int,CancellationToken,IntPtr,DesktopFrame> CaptureLive = Desktop.CaptureScreenForLive;
@@ -636,6 +638,7 @@ namespace KoePilot.Windows
             string cleaned = SpokenRevision.Resolve(DestructiveGuard.CollapseStutteredVerbs(text));
             if (String.IsNullOrEmpty(cleaned) || SpokenRevision.Finish(cleaned))
             {
+                ClearPendingDetail();
                 if (stage==Stage.AutoRun) StopAutoTask("");
                 ShowBubble("已停止操作。",false);
                 return;
@@ -677,6 +680,7 @@ namespace KoePilot.Windows
                 return;
             }
 
+            if (TryGoalDetail(cleaned)) return;
             string correlatedGoal, correlationHint;
             if (prefs.Ready() && workingMemory.TryCorrelateFollowUp(cleaned, out correlatedGoal, out correlationHint))
             {
@@ -884,12 +888,15 @@ namespace KoePilot.Windows
         void ShowSummaryCardIfUseful(DesktopFrame f, AgentAction action, string message, IList<string> notes, bool awaitingConfirmation)
         {
             ClearSummaryCard();
-            if (f == null || f.Bounds.IsEmpty) return;
+            System.Drawing.Rectangle cardBounds = (f != null && !f.Bounds.IsEmpty)
+                ? f.Bounds
+                : System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+            if (cardBounds.IsEmpty) return;
             string[] points = SummaryCardOverlay.BuildPoints(action, message, notes);
             if (points.Length < 2 && !(points.Length == 1 && action != null && action.Highlight != null)) return;
             try
             {
-                summaryCard = new SummaryCardOverlay(f.Bounds, points, action == null ? null : action.Highlight, awaitingConfirmation);
+                summaryCard = new SummaryCardOverlay(cardBounds, points, action == null ? null : action.Highlight, awaitingConfirmation);
             }
             catch (Exception) { ClearSummaryCard(); }
         }
@@ -2759,6 +2766,22 @@ namespace KoePilot.Windows
             RefreshHudUi();
         }
 
+        void ClearPendingDetail()
+        {
+            if (taskState.Current != null) taskState.Current.NeedsGoalDetail = false;
+        }
+
+        bool TryGoalDetail(string text)
+        {
+            if (stage == Stage.AutoRun || prefs.GuideMode || !prefs.Ready()) return false;
+            var merged = GoalStart.WithDetail(taskState.Current, text, DateTime.UtcNow);
+            ClearPendingDetail();
+            if (merged.Length == 0) return false;
+            timeline.Record("goal.detail", "matched");
+            LaunchAutoGoal(merged, false, true);
+            return true;
+        }
+
         internal void LaunchAutoGoal(string text, bool isResume = false, bool isSteer = false, string initialHint = null, bool observeOnly = false)
         {
             if (String.IsNullOrWhiteSpace(text) || !prefs.Ready()) return;
@@ -2809,6 +2832,7 @@ namespace KoePilot.Windows
         string BuildModelContext(string currentTitle, string installedApps, string openApps)
         {
             var sections = new List<string>();
+            sections.Add(EnvironmentContext.Build(DateTimeOffset.Now, openApps));
             var wmLines = workingMemory.ContextLines(goal);
             if (wmLines.Count > 0) sections.Add(String.Join("\n", wmLines));
             string ltSummary = longTermMemory.RelevantSummary(goal, currentTitle, workingMemory.KeyEntities, prefs.LongTermMemoryEnabled);
@@ -2818,6 +2842,12 @@ namespace KoePilot.Windows
             if (closeReceipt.Length > 0) sections.Add(closeReceipt);
             if (!String.IsNullOrEmpty(resumeCheckpointContext))
                 sections.Add(resumeCheckpointContext);
+            var checkpoint = taskState.Current;
+            if (checkpoint != null && checkpoint.Id == currentJobId)
+            {
+                if (checkpoint.Brief != null) sections.Add(checkpoint.Brief.Context());
+                sections.AddRange(checkpoint.Reviews);
+            }
             if (SkydiveVoice.IsInPageSearchRequest(goal)) sections.Add(InPageSearchGuidance);
             if (taskNotes.Count > 0)
                 sections.Add("【跨步暂存笔记（供后续跨窗口填写或汇总）】" + String.Join(" ｜ ", taskNotes));
@@ -2844,9 +2874,9 @@ namespace KoePilot.Windows
             taskState.RecordNote(currentJobId, clean);
         }
 
-        void RecordStepObstacle(string reason)
+        void RecordStepObstacle(string reason, bool notDispatched = false)
         {
-            if (brain != null) brain.NotifyStepFailure(reason);
+            if (brain != null) brain.NotifyStepFailure(reason, notDispatched);
             taskState.RecordObstacle(currentJobId, reason);
         }
 
@@ -3020,7 +3050,9 @@ namespace KoePilot.Windows
                 byte[] reviewAnnot = pointerMarker != null && pointerMarker.Matches(reviewFrame)
                     ? PointerMarkerAnnotation.Annotate(reviewFrame.Jpeg, pointerMarker.X, pointerMarker.Y)
                     : null;
-                result = await PostBurstReflection.ReadAsync(prefs, reviewFrame, goal, taskState.Current, budget, candidate, token, reviewAnnot);
+                var references = candidate == null || brain == null ? null : brain.AuditFrames();
+                result = await PostBurstReflection.ReadAsync(prefs, reviewFrame, goal, taskState.Current, budget, candidate, token,
+                    reviewAnnot, stageFrames: references);
                 lastMidTaskReflectUtc = DateTime.UtcNow;
             }
             catch (Exception ex)
@@ -3038,6 +3070,7 @@ namespace KoePilot.Windows
                 return null;
             }
             Desktop.GuardAuto(frame, token);
+            taskState.Current.RememberReview(result);
             timeline.Record(name, result.Verdict, new Dictionary<string, string> {
                 { "step", budget.Used.ToString() }, { "limit", budget.Limit.ToString() },
                 { "recentProgress", budget.RecentProgress.ToString() }
@@ -3064,16 +3097,21 @@ namespace KoePilot.Windows
                 brain.Progress += OnBrainProgress;
                 if (restoredStageReceipts.Count > 0)
                     brain.RestoreStageReceipts(restoredStageReceipts);
+                var existingCp = taskState.Current;
+                if (existingCp != null && existingCp.Id == currentJobId &&
+                    (existingCp.KnownFacts.Count > 0 || existingCp.OpenUnknowns.Count > 0 || existingCp.ReasoningTrace.Count > 0))
+                    brain.RestoreMind(existingCp.KnownFacts, existingCp.OpenUnknowns, existingCp.ReasoningTrace);
             }
 
             Render(Stage.AutoRun);
-            if (Desktop.RestoreExternalFocus(lastExternalWindow)) await Task.Delay(60, token);
+            bool startFromGoal = !readOnly && GoalStart.CanPlan(goal) && NoGoalWindow();
+            if (!startFromGoal && Desktop.RestoreExternalFocus(lastExternalWindow)) await Task.Delay(60, token);
 
             var budget = new LongHorizonEngine();
             var checkpoint = taskState.Current;
             checkpoint.StepLimit = budget.Limit;
             checkpoint.Steps = 0;
-            if (!readOnly && !LongHorizonEngine.NeedsAudit(goal, checkpoint) && await TryQuickButton(goal,token)) return;
+            if (!startFromGoal && !readOnly && !LongHorizonEngine.NeedsAudit(goal, checkpoint) && await TryQuickButton(goal,token)) return;
             if (!readOnly && ArmHardwareTakeover)
             {
                 Desktop.ArmTakeover(true);
@@ -3102,13 +3140,79 @@ namespace KoePilot.Windows
             }
         }
 
+        bool NoGoalWindow()
+        {
+            // Synthetic capture providers own their foreground state.
+            return NeedsGoalStart != null ? NeedsGoalStart() :
+                CaptureTask == Desktop.CaptureScreen && Desktop.NoApplicationForeground();
+        }
+
+        async Task<GoalStart> PlanWithoutScreen(CancellationToken token, string extraContext = "")
+        {
+            stepLabel = "正在推演任务前提与执行方案…";
+            RefreshHudUi();
+            string[] offered = GoalStart.Available();
+            if (offered.Length == 0) throw new InvalidOperationException("没有找到可用的启动应用。请先打开目标窗口。");
+            var timer = Stopwatch.StartNew();
+            runModelCalls++;
+            string openNow = CaptureTask == Desktop.CaptureScreen
+                ? String.Join("、", Target.Available().Select(t => t.Name).Take(8).ToArray())
+                : "";
+            string planCtx = EnvironmentContext.Build(DateTimeOffset.Now, openNow) +
+                "\n可选应用：" + String.Join("、", offered) +
+                (String.IsNullOrWhiteSpace(extraContext) ? "" : ("\n" + extraContext));
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    timeout.CancelAfter(35000);
+                    try
+                    {
+                        if (attempt > 0) runModelCalls++;
+                        var reply = await Vision.PlanGoalAsync(prefs, goal, planCtx, timeout.Token);
+                        token.ThrowIfCancellationRequested();
+                        var proposal = GoalStart.Parse(reply, offered);
+                        string kind = proposal.IsGather ? ("gather:" + proposal.Tool)
+                            : proposal.IsDirectAnswer ? "answer"
+                            : proposal.App.Length == 0 ? "clarify" : "selected";
+                        timeline.Record("goal.plan", kind, null, timer.ElapsedMilliseconds);
+                        return proposal;
+                    }
+                    catch (GoalStart.FormatError fex)
+                    {
+                        timeline.Record("goal.plan.invalid", fex.Code);
+                        if (attempt == 1) throw;
+                        planCtx += "\n【格式纠正】上次输出的 JSON 格式不合规（" + fex.Code +
+                            "）。请只输出单个 JSON 对象，仅允许使用约定键名（thought/prerequisites/tool/query/app/answer/summary_points/plan/outcomes/assumptions/alternative），不要输出 null、未知键名（如 facts/unknowns）或多余文字；不需要的字段直接省略。";
+                    }
+                    catch (OutputTruncatedException)
+                    {
+                        timeline.Record("goal.plan.invalid", "truncated");
+                        if (attempt == 1) throw;
+                        planCtx += "\n【格式纠正】上次回复因过长被截断，请精简 answer（<=500字）和 summary_points（<=5条），输出完整闭合的单个 JSON 对象。";
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        throw new TimeoutException("启动规划超时，尚未打开应用。");
+                    }
+                }
+            }
+            throw new InvalidOperationException("启动计划格式无效，未打开应用。");
+        }
+
         async Task RunPlan(LivePlan plan, Desktop.ActionFrames frames, LongHorizonEngine budget,
             LiveTaskCheckpoint checkpoint, string installedApps)
         {
             int consecutiveErrors = 0;
             int focusRecoveries = 0;
+            string expectedStartApp = null;
+            IntPtr expectedStartWindow = IntPtr.Zero;
+            uint expectedStartPid = 0;
             int patchRecoveries = 0;
             int searchRecoveries = 0;
+            int gatherCount = 0;
+            var gatherBuffer = new List<string>();
             int autonomousAskRecoveries = 0, modelRecoveries = 0;
             int truncationRetries = 0;
             int arithmeticVetoes = 0;
@@ -3116,6 +3220,8 @@ namespace KoePilot.Windows
             int consecutiveScrolls = 0;
             int sameSpotClicks = 0;
             int lastClickX = -1, lastClickY = -1;
+            int lastTypeX = -1, lastTypeY = -1;
+            IntPtr lastTypeWin = IntPtr.Zero;
             int lastSettledClickX = -1, lastSettledClickY = -1;
             int ineffectiveUiaX = -1, ineffectiveUiaY = -1;
             IntPtr ineffectiveUiaWin = IntPtr.Zero;
@@ -3127,7 +3233,7 @@ namespace KoePilot.Windows
             Decision pendingStep = null;
             int revision = batchRevision;
             int rejectedAudits = 0;
-            string reviewContext = "";
+            bool reviewCycle = false;
             long lastDispatchEndMs = -1;
             progressGuard.Reset();
             cycleDetector.Reset();
@@ -3166,7 +3272,11 @@ namespace KoePilot.Windows
                     queuedSteerGoal = null;
                     Remember("用户中途纠偏，新目标：" + nextGoal);
                     goal = nextGoal;
+                    expectedStartApp = null;
+                    expectedStartWindow = IntPtr.Zero;
                     brain.SteerGoal(nextGoal);
+                    gatherBuffer.Clear();
+                    gatherCount = 0;
                     brain.RestoreStageReceipts(checkpoint.StageEvidence);
                     progressGuard.Reset();
                     cycleDetector.Reset();
@@ -3176,7 +3286,8 @@ namespace KoePilot.Windows
                     outputBudgetOverride = null;
                     budget.Steered();
                     rejectedAudits = 0;
-                    reviewContext = resumeCheckpointContext = "";
+                    reviewCycle = false;
+                    resumeCheckpointContext = "";
                     previousSamples = null;
                     consecutiveErrors = 0;
                     completionTracker.Reset();
@@ -3184,12 +3295,131 @@ namespace KoePilot.Windows
                     sameSpotClicks = 0;
                     autonomousAskRecoveries = 0;
                     lastSettledClickX = lastSettledClickY = -1;
+                    lastTypeX = lastTypeY = -1;
+                    lastTypeWin = IntPtr.Zero;
                     toggleWarned = false;
                     lastSearchQuery = "";
                 }
 
                 ClearAnnotation();
                 if (budget.Remaining == 0 && (readOnly || budget.Limit == LongHorizonEngine.MaxSteps)) break;
+                // Only a new, self-contained request can start without a screen.
+                // Never reinterpret a real focus change mid-task as permission to launch.
+                if (!readOnly && budget.Used == 0 && batch == null && GoalStart.CanPlan(goal) && NoGoalWindow())
+                {
+                    int startRevision = batchRevision;
+                    GoalStart proposal = null;
+                    bool abortedStart = false;
+                    for (int round = 0; round < 5; round++)
+                    {
+                        string extra = gatherBuffer.Count == 0 ? "" : String.Join("\n", gatherBuffer);
+                        proposal = await PlanWithoutScreen(token, extra);
+                        await WaitForInput(token);
+                        Desktop.ThrowIfTakenOver(token);
+                        if (startRevision != batchRevision || !String.IsNullOrEmpty(queuedSteerGoal)) { abortedStart = true; break; }
+                        if (!NoGoalWindow())
+                        {
+                            timeline.Record("goal.launch", "foreground_changed");
+                            PauseHorizon("规划期间前台窗口已变化，未打开应用。");
+                            return;
+                        }
+                        if (proposal.IsGather)
+                        {
+                            if (gatherCount >= 3)
+                            {
+                                gatherBuffer.Add("【提示】只读前置查询已达 3 次上限，请直接基于已核实信息给出最终 answer、ask 或 launch_app。");
+                                continue;
+                            }
+                            gatherCount++;
+                            stepLabel = AgentTools.StatusLabel(proposal.Tool);
+                            if (!String.IsNullOrWhiteSpace(proposal.Plan)) brainPlanLine = proposal.Plan;
+                            RefreshHudUi();
+                            var gSw = Stopwatch.StartNew();
+                            string envNow = EnvironmentContext.Build(DateTimeOffset.Now);
+                            string observed = await AgentTools.ExecuteAsync(proposal.Tool, proposal.Query, prefs, envNow, token);
+                            token.ThrowIfCancellationRequested();
+                            gSw.Stop();
+                            timeline.Record("agent.gather", proposal.Tool, null, gSw.ElapsedMilliseconds);
+                            brain.SeedBrief(proposal);
+                            brain.RecordToolObservation(proposal.Tool, observed);
+                            taskState.SyncBrain(currentJobId, brain);
+                            Remember("【只读核实:" + proposal.Tool + "】" + observed);
+                            gatherBuffer.Add("【已核实前置信息(" + proposal.Tool + ")】" + observed);
+                            continue;
+                        }
+                        if (proposal.IsDirectAnswer)
+                        {
+                            if (GoalStart.RequiresDesktopAction(goal))
+                            {
+                                gatherBuffer.Add("【约束】用户目标明确包含桌面应用操作、视频播放或文件写入交付，不能仅口头回答，请选择合适应用 launch_app 落实并验收。");
+                                continue;
+                            }
+                            brain.SeedBrief(proposal);
+                            taskState.SyncBrain(currentJobId, brain);
+                            checkpoint.NeedsGoalDetail = true;
+                            FinishAutoTask(RunOutcomeState.Completed, proposal.Answer, false);
+                            var synthAction = new AgentAction { Kind = "done", SummaryPoints = proposal.SummaryPoints };
+                            ShowSummaryCardIfUseful(null, synthAction, proposal.Answer, new List<string>(brain.KnownFacts), false);
+                            return;
+                        }
+                        break;
+                    }
+                    if (abortedStart) continue;
+                    if (proposal == null || proposal.IsGather || proposal.IsDirectAnswer || proposal.App.Length == 0)
+                    {
+                        checkpoint.NeedsGoalDetail = true;
+                        FinishAutoTask(RunOutcomeState.Question, proposal == null ? "请补充你希望执行的细节。" : proposal.Plan, false);
+                        return;
+                    }
+                    var open = new AgentAction { Kind = "open_app", Text = proposal.App };
+                    string blocked = Policy.BlockReason(goal, "", new Decision { Action = open, Message = "打开目标应用" }, false);
+                    if (blocked != null)
+                    {
+                        timeline.Record("goal.launch", "blocked");
+                        FinishAutoTask(RunOutcomeState.Failed, blocked, false);
+                        return;
+                    }
+                    budget.BeginTurn();
+                    checkpoint.Steps = step = budget.Used;
+                    checkpoint.AuditPending = true;
+                    if (checkpoint.Brief == null) checkpoint.Brief = proposal;
+                    brain.SeedBrief(proposal);
+                    brain.HasStartPlan = true;
+                    taskState.SyncBrain(currentJobId, brain);
+                    stepLabel = "正在打开" + proposal.App + "并核对窗口…";
+                    brainPlanLine = proposal.Plan;
+                    RefreshHudUi();
+                    plan.Dispatching = true;
+                    bool opened;
+                    try
+                    {
+                        if (liveTelemetry != null) liveTelemetry.MarkFirstAction("goal_open_app");
+                        opened = await Task.Run(() => LaunchGoalApp(proposal.App, token), token);
+                        token.ThrowIfCancellationRequested();
+                    }
+                    finally { plan.Dispatching = false; }
+                    if (!opened || NoGoalWindow())
+                    {
+                        timeline.Record("goal.launch", "unconfirmed");
+                        PauseHorizon("未确认「" + proposal.App + "」已在前台，已停止输入。");
+                        return;
+                    }
+                    expectedStartApp = proposal.App;
+                    if (CaptureTask == Desktop.CaptureScreen)
+                    {
+                        expectedStartWindow = Desktop.Foreground();
+                        expectedStartPid = Desktop.GoalProcessId(expectedStartWindow, expectedStartApp, false);
+                        if (expectedStartPid == 0) throw new FocusChanged();
+                        lastExternalWindow = expectedStartWindow;
+                    }
+                    budget.Dispatched(open.Kind, "opened");
+                    taskState.RecordDispatched(currentJobId, open, "已确认应用前台，仍需核验目标", step);
+                    completionTracker.Observed(open, true);
+                    Remember("已打开「" + proposal.App +
+                        "」。这只完成了启动，请根据最新画面继续原始目标，受阻时换可行路径。最终按原始目标逐项核验，未经核实不得报告完成。");
+                    timeline.Record("goal.launch", "foreground_verified");
+                    continue;
+                }
                 stepLabel = budget.Remaining == 0 ? "正在核对是否需要更多步骤…" :
                     "第 " + (budget.Used + 1) + "/" + budget.Limit + " 步 · 看屏分析中…";
                 if (prefs.DualEnabled && !String.IsNullOrEmpty(brain.PlanSummary))
@@ -3217,6 +3447,14 @@ namespace KoePilot.Windows
                     var captureSw=Stopwatch.StartNew();
                     captured = await Task.Run(() => frames == null ? CaptureTask(1600, token, extHint, currentGoalHint) :
                         Desktop.CaptureScreen(1600, token, extHint, currentGoalHint, frames, needModelAssets), token);
+                    if (expectedStartApp != null)
+                    {
+                        if (expectedStartWindow != IntPtr.Zero && (captured.CapturedForeground != expectedStartWindow ||
+                            Desktop.Foreground() != expectedStartWindow ||
+                            Desktop.GoalProcessId(expectedStartWindow, expectedStartApp, false) != expectedStartPid)) throw new FocusChanged();
+                        expectedStartApp = null;
+                        completionTracker.Reobserved();
+                    }
                     captureSw.Stop();
                     stepCaptureMs = captureSw.ElapsedMilliseconds;
                     stepReusedFrame = captured.StreamCapture;
@@ -3277,8 +3515,11 @@ namespace KoePilot.Windows
                 }
                 // A queued batch already reserved enough turns. Never interrupt
                 // it with an independent model call or reuse an audit as an action.
-                if (!readOnly && batch == null && budget.ReviewDue)
+                bool recover = budget.RecoveryDue && (checkpoint.Brief != null || DualBrain.RequiresPlan(goal));
+                if (!readOnly && batch == null && (budget.ReviewDue || recover || reviewCycle && budget.Remaining > 0))
                 {
+                    reviewCycle = false;
+                    if (recover) timeline.Record("agent.recovery", "review_stall");
                     var review = await ReviewProgress(budget, null, token);
                     token.ThrowIfCancellationRequested();
                     if (review == null || autoPaused || !String.IsNullOrEmpty(queuedSteerGoal)) continue;
@@ -3295,8 +3536,8 @@ namespace KoePilot.Windows
                         });
                     }
                     if (budget.Remaining == 0) break;
-                    if (review.Verdict == "replan") RecordStepObstacle("阶段复核发现进展不足，请重新核对界面和剩余要求。");
-                    reviewContext = review.Context();
+                    if (review.Verdict == "replan" || recover)
+                        RecordStepObstacle("当前路径进展不足，先核对剩余要求，改用不同的可行入口或备选方案，勿重复无效操作。");
                     continue; // Use a fresh capture for the worker after the read-only request.
                 }
                 if (budget.Remaining == 0) break;
@@ -3305,7 +3546,7 @@ namespace KoePilot.Windows
                 previousSamples = captured.Samples;
                 var localWords = (readOnly || !needModelAssets || frame.Jpeg == null) ? null : Alignment.Start(frame.Jpeg,token);
                 string openApps = openAppsTask == null ? "" : await openAppsTask;
-                string context = needModelAssets ? (BuildModelContext(frame.Title, installedApps, openApps) + reviewContext) : "";
+                string context = needModelAssets ? BuildModelContext(frame.Title, installedApps, openApps) : "";
                 // v0.6.2 window-bound every-step red crosshair offscreen annotation.
                 byte[] annotatedJpeg = null;
                 if (!readOnly && needModelAssets && frame.Jpeg != null && pointerMarker != null && pointerMarker.Matches(frame))
@@ -3453,15 +3694,34 @@ namespace KoePilot.Windows
                     }
                     batch = null;
                     bool invalid = ex is Vision.InvalidStep;
-                    if (invalid) invalidShape = ((Vision.InvalidStep)ex).Shape ?? "";
+                    string invalidReason = "";
+                    if (invalid)
+                    {
+                        var inv = (Vision.InvalidStep)ex;
+                        invalidShape = inv.Shape ?? "";
+                        invalidReason = inv.Violation ?? "";
+                    }
                     bool temporary = ex is TimeoutException || ex is InvalidOperationException &&
                         (ex.Message.Contains("暂时不可用") || ex.Message.Contains("无法连接视觉服务"));
                     if ((temporary || invalid && !readOnly && prefs.DualEnabled && DualBrain.RequiresPlan(goal)) &&
-                        modelRecoveries < 2 && budget.Remaining > 0)
+                        modelRecoveries < 3 && budget.Remaining > 0)
                     {
                         modelRecoveries++;
-                        timeline.Record("agent.recover", invalid ? "invalid_step" : "temporary_service_error");
-                        RecordStepObstacle("模型响应无效或暂时不可用，未派发动作，按最新画面重新核验。");
+                        timeline.Record("agent.recover", invalid ? "invalid_step" : "temporary_service_error",
+                            invalid ? new Dictionary<string, string> { { "reason", invalidReason }, { "shape", invalidShape } } : null);
+                        string hint;
+                        if (invalidReason == "type_multiline")
+                            hint = "上一步 type.text 包含换行符被拒，动作未执行。单步 type 严禁包含换行符（\\n），多行写作请每次只输入单行纯文本（最多 400 字）并设 enter:true 逐行写入。";
+                        else if (invalidReason == "type_too_long")
+                            hint = "上一步 type.text 超过 500 字上限被拒，动作未执行。请拆成多步，每步输入不超过 400 字的单行纯文本并配 enter:true。";
+                        else if (invalidReason.StartsWith("key_unsupported:", StringComparison.Ordinal))
+                            hint = "上一步快捷键「" + invalidReason.Substring("key_unsupported:".Length) + "」不在允许的按键白名单中（系统级组合键不可用），动作未执行。请改用 open_app、点击界面元素或只读工具替代，禁止重复该组合键。";
+                        else if (invalid)
+                            hint = "上一步动作 JSON 格式不合规（" + (invalidReason.Length > 0 ? invalidReason : "schema") + "），动作未执行。只返回单个 JSON 对象 {\"message\":\"...\",\"action\":{\"kind\":\"...\"}}，不含额外字段或 Markdown。";
+                        else
+                            hint = "模型响应暂时不可用，未派发动作，按最新画面重新核验。";
+                        RecordStepObstacle(hint, notDispatched: true);
+                        Remember(hint);
                         retryModel = true;
                     }
                     else if (!invalid || !readOnly && prefs.DualEnabled && DualBrain.RequiresPlan(goal)) throw;
@@ -3618,7 +3878,9 @@ namespace KoePilot.Windows
                 }
                 await WaitForInput(token);
                 if (!String.IsNullOrWhiteSpace(action.Note)) RememberNote(action.Note);
-                if (SearchGuard.NormalizeSearchAction(action, goal, frame == null ? "" : frame.Title))
+                string searchTitle = frame == null ? "" :
+                    (!String.IsNullOrEmpty(frame.CapturedTitle) ? frame.CapturedTitle : frame.Title);
+                if (SearchGuard.NormalizeSearchAction(action, goal, searchTitle))
                     timeline.Record("search.normalize", action.Scope);
                 if (!readOnly) taskState.SyncBrain(currentJobId, brain);
                 if (prefs.DualEnabled && !String.IsNullOrEmpty(brain.PlanSummary))
@@ -3634,8 +3896,52 @@ namespace KoePilot.Windows
                     FinishAutoTask(RunOutcomeState.Completed, reply.Message);
                     return;
                 }
+                if (action.Kind == "gather")
+                {
+                    if (gatherCount >= 3)
+                    {
+                        RecordStepObstacle("只读前置查询已达上限，请直接基于已核实信息推进或汇报。", notDispatched: true);
+                        Remember("只读前置查询已达上限，请基于当前已核实事实直接制定方案、操作界面或向用户交付。");
+                        continue;
+                    }
+                    gatherCount++;
+                    stepLabel = AgentTools.StatusLabel(action.Text);
+                    if (!String.IsNullOrWhiteSpace(reply.Message)) brainPlanLine = reply.Message;
+                    RefreshHudUi();
+                    var gSw = Stopwatch.StartNew();
+                    string observed;
+                    try
+                    {
+                        observed = await AgentTools.ExecuteAsync(action.Text, action.Label, prefs,
+                            EnvironmentContext.Build(DateTimeOffset.Now), token);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception gex)
+                    {
+                        observed = "只读工具(" + action.Text + ")暂不可用：" + gex.Message;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    gSw.Stop();
+                    timeline.Record("agent.gather", action.Text, null, gSw.ElapsedMilliseconds);
+                    brain.RecordToolObservation(action.Text, observed);
+                    taskState.SyncBrain(currentJobId, brain);
+                    Remember("【只读核实:" + action.Text + "】" + observed);
+                    budget.Dispatched("open_app", "opened");
+                    continue;
+                }
                 if (action.Kind == "done")
                 {
+                    bool pureSynthesisDone = gatherCount > 0 && completionTracker.Effects == 0 &&
+                        !GoalStart.RequiresDesktopAction(goal) && !String.IsNullOrWhiteSpace(action.Evidence);
+                    if (pureSynthesisDone)
+                    {
+                        brain.AcceptCompletion(reply);
+                        taskState.SyncBrain(currentJobId, brain);
+                        checkpoint.NeedsGoalDetail = true;
+                        FinishAutoTask(RunOutcomeState.Completed, reply.Message, false);
+                        ShowSummaryCardIfUseful(frame, action, reply.Message, new List<string>(brain.KnownFacts), false);
+                        return;
+                    }
                     // Wave 5 P0 deterministic local ArithmeticVerificationGuard runs BEFORE LLM done_audit!
                     var arith = ArithmeticVerificationGuard.Verify(goal, reply.Message, action.Evidence);
                     if (arith.Kind == ArithmeticVerdictKind.Mismatch)
@@ -3682,7 +3988,6 @@ namespace KoePilot.Windows
                             if (review.Verdict == "incomplete" && ++rejectedAudits < 2 && budget.Remaining > 0)
                             {
                                 RecordStepObstacle("独立核验仍有未决项，请核对原目标，不要重复已完成操作。");
-                                reviewContext = review.Context();
                                 continue;
                             }
                             PauseHorizon(review.Failure ?? "仍有结果未经独立核实，已暂停。");
@@ -3713,6 +4018,8 @@ namespace KoePilot.Windows
                     }
                     var askFrame = frame;
                     var askNotes = new List<string>(taskNotes);
+                    checkpoint.NeedsGoalDetail = !readOnly && DualBrain.RequiresPlan(goal) &&
+                        !DualBrain.IsProtectedGate(goal, frame == null ? "" : frame.Title, reply.Message);
                     FinishAutoTask(RunOutcomeState.Question, reply.Message);
                     ShowSummaryCardIfUseful(askFrame, action, reply.Message, askNotes, true);
                     return;
@@ -3891,6 +4198,18 @@ namespace KoePilot.Windows
                         return;
                     }
                 }
+                if (action.Kind == "type" && action.HasPoint && !action.ClearFirst &&
+                    frame != null && frame.Editable &&
+                    String.Equals(frame.FocusedRole, "Document", StringComparison.OrdinalIgnoreCase))
+                {
+                    IntPtr curTypeWin = frame.CapturedForeground != IntPtr.Zero ? frame.CapturedForeground : frame.Window;
+                    if (curTypeWin != IntPtr.Zero && curTypeWin == lastTypeWin && lastTypeX >= 0 &&
+                        Math.Abs(action.X - lastTypeX) <= 25 && Math.Abs(action.Y - lastTypeY) <= 25)
+                    {
+                        action.HasPoint = false;
+                        timeline.Record("type.keep_caret", action.X + "," + action.Y);
+                    }
+                }
                 if (action.Kind == "type" && isR2Surface && action.PressEnter)
                 {
                     action.PressEnter = false;
@@ -4042,7 +4361,7 @@ namespace KoePilot.Windows
                     {
                         focusRecoveries++;
                         timeline.Record("action.recover", "focus_changed");
-                        RecordStepObstacle("界面焦点切换中");
+                        RecordStepObstacle("界面焦点切换中", notDispatched: true);
                         retryExecFocus = true;
                     }
                     else if (ex is SearchInterrupted && searchRecoveries < 1 && budget.Remaining > 0 &&
@@ -4050,7 +4369,7 @@ namespace KoePilot.Windows
                     {
                         searchRecoveries++;
                         timeline.Record("action.recover", "search_fallback_to_click_type");
-                        RecordStepObstacle("一键搜索未完成：" + ex.Message);
+                        RecordStepObstacle("一键搜索未完成：" + ex.Message, notDispatched: true);
                         Remember("第 " + step + " 步一键 search 未能完成（" + ex.Message + "），请改用分步输入：先 click 点击截图中搜索框中心坐标，下一步再用 type（设 clear:true, enter:true）输入搜索词并回车。");
                         continue;
                     }
@@ -4058,7 +4377,7 @@ namespace KoePilot.Windows
                     {
                         patchRecoveries++;
                         timeline.Record("action.recover", "dynamic_patch_relocate");
-                        RecordStepObstacle("目标附近局部画面动态变化");
+                        RecordStepObstacle("目标附近局部画面动态变化", notDispatched: true);
                         Remember("第 " + step + " 步目标附近有动画或悬停变化未点击，请根据最新截图重新定位目标（若控件列表有对应项可优先用 click_element）。");
                         continue;
                     }
@@ -4082,6 +4401,17 @@ namespace KoePilot.Windows
                 token.ThrowIfCancellationRequested();
                 ClearAnnotation();
 
+                if (action.Kind == "type")
+                {
+                    IntPtr tw = currentFrame.CapturedForeground != IntPtr.Zero ? currentFrame.CapturedForeground : currentFrame.Window;
+                    lastTypeWin = tw;
+                    if (action.HasPoint) { lastTypeX = action.X; lastTypeY = action.Y; }
+                }
+                else if (action.Kind != "wait")
+                {
+                    lastTypeWin = IntPtr.Zero;
+                    lastTypeX = lastTypeY = -1;
+                }
                 if (action.Kind == "scroll") consecutiveScrolls++;
                 else consecutiveScrolls = 0;
                 if (action.Kind == "search") lastSearchQuery = (action.Text ?? "").Trim();
@@ -4122,6 +4452,23 @@ namespace KoePilot.Windows
                     return reaction;
                 },token);
                 token.ThrowIfCancellationRequested();
+                // Browser search submits with Enter; give the tab a brief bounded settle window
+                // if the title has not yet changed so the next capture sees the results page, not
+                // the pre-navigation omnibox page.
+                if (action.Kind == "search" && SearchHelper.IsBrowserProcess(currentFrame.ProcessName) &&
+                    currentFrame.CapturedForeground != IntPtr.Zero)
+                {
+                    if (frames != null) frames.Invalidate();
+                    string beforeTitle = currentFrame.CapturedTitle ?? "";
+                    var navSw = Stopwatch.StartNew();
+                    while (navSw.ElapsedMilliseconds < 600)
+                    {
+                        if (Desktop.Foreground() != currentFrame.CapturedForeground) break;
+                        string curTitle = ReadWindowTitle(currentFrame.CapturedForeground);
+                        if (!String.IsNullOrEmpty(beforeTitle) && !String.Equals(curTitle, beforeTitle, StringComparison.Ordinal)) break;
+                        await Task.Delay(75, token);
+                    }
+                }
                 feedbackTimer.Stop();
                 timeline.Record("screen.reaction",observation,null,feedbackTimer.ElapsedMilliseconds);
                 if (currentFrame.UsedUiaFastPath && observation == "unchanged" && candidateX >= 0)
@@ -4161,6 +4508,7 @@ namespace KoePilot.Windows
                             false,true,hit.ClampedBandGlobal);
                 }
                 completionTracker.Observed(action, actionChanged);
+                brain.NotifyStepObserved(actionChanged);
                 budget.Dispatched(action.Kind, observation);
                 // Update window-bound every-step red crosshair marker (v0.6.2).
                 IntPtr fgPost = Desktop.Foreground();
@@ -4176,6 +4524,7 @@ namespace KoePilot.Windows
                         X = candidateX, Y = candidateY,
                         Window = prevWin, ProcessId = currentFrame.ProcessId,
                         Bounds = currentFrame.Bounds,
+                        Title = currentFrame.Title,
                         Ineffective = !actionChanged,
                         WasBlocked = false
                     };
@@ -4225,10 +4574,11 @@ namespace KoePilot.Windows
                 if (cyc > 0)
                 {
                     timeline.Record("action.cycle", cyc.ToString());
-                    if (cyc >= 2 && !budget.ReviewDue && PostBurstReflection.CooldownReady(lastMidTaskReflectUtc, DateTime.UtcNow))
+                    if (cyc >= 2 && batch == null && PostBurstReflection.CooldownReady(lastMidTaskReflectUtc, DateTime.UtcNow))
                     {
-                        var cycleReview = await ReviewProgress(budget, null, token);
-                        if (cycleReview != null) reviewContext = cycleReview.Context();
+                        // Recheck the fresh post-action frame and honor pause/replan
+                        // through the same path as periodic reviews.
+                        reviewCycle = true;
                     }
                     else
                     {
@@ -4267,6 +4617,8 @@ namespace KoePilot.Windows
                 else if (action.Kind != "wait" && action.Kind != "move")
                 {
                     lastSettledClickX = lastSettledClickY = -1;
+                    lastTypeX = lastTypeY = -1;
+                    lastTypeWin = IntPtr.Zero;
                     toggleWarned = false;
                 }
                 IntPtr fgNow=Desktop.Foreground();
