@@ -303,7 +303,7 @@ namespace KoePilot.Windows
                 SetPhase(LivePhase.Connecting, "正在配置实时会话…");
                 sentSessionUpdate = true;
                 await socket.SendTextAsync(
-                    RealtimeProtocol.BuildDashScopeWsSessionUpdate(prefs.LiveVoice, prefs.LiveScreen, true, true, guideOnly, appSummary, memorySummary, false, prefs.SpeakReplies, independent, prefs.LiveSilenceMs),
+                    RealtimeProtocol.BuildDashScopeWsSessionUpdate(prefs.LiveVoice, prefs.LiveScreen, true, true, guideOnly, appSummary, memorySummary, false, prefs.SpeakReplies, independent, prefs.LiveSilenceMs, prefs.CustomInstructions),
                     life);
 
                 var updated = await Task.WhenAny(sessionUpdatedTcs.Task, Task.Delay(8000, life));
@@ -808,7 +808,7 @@ namespace KoePilot.Windows
                     {
                         await socket.SendTextAsync(
                             RealtimeProtocol.BuildDashScopeWsSessionUpdate(retriedDefaultAudio ? "" : prefs.LiveVoice,
-                                prefs.LiveScreen, true, !retriedNoTools, guideOnly, appSummary, memorySummary, retriedDefaultAudio, true, independent, prefs.LiveSilenceMs),
+                                prefs.LiveScreen, true, !retriedNoTools, guideOnly, appSummary, memorySummary, retriedDefaultAudio, true, independent, prefs.LiveSilenceMs, prefs.CustomInstructions),
                             lifetime.Token);
                         return;
                     }
@@ -825,7 +825,7 @@ namespace KoePilot.Windows
                     {
                         await socket.SendTextAsync(
                             RealtimeProtocol.BuildDashScopeWsSessionUpdate(retriedDefaultAudio ? "" : prefs.LiveVoice,
-                                prefs.LiveScreen, true, false, guideOnly, appSummary, memorySummary, retriedDefaultAudio, wireSpeak, independent, prefs.LiveSilenceMs),
+                                prefs.LiveScreen, true, false, guideOnly, appSummary, memorySummary, retriedDefaultAudio, wireSpeak, independent, prefs.LiveSilenceMs, prefs.CustomInstructions),
                             lifetime.Token);
                         return;
                     }
@@ -838,7 +838,7 @@ namespace KoePilot.Windows
                     {
                         await socket.SendTextAsync(
                             RealtimeProtocol.BuildDashScopeWsSessionUpdate("", prefs.LiveScreen, true, !retriedNoTools,
-                                guideOnly, appSummary, memorySummary, true, wireSpeak, independent, prefs.LiveSilenceMs),lifetime.Token);
+                                guideOnly, appSummary, memorySummary, true, wireSpeak, independent, prefs.LiveSilenceMs, prefs.CustomInstructions),lifetime.Token);
                         return;
                     }
                     catch (Exception) { }
@@ -850,7 +850,7 @@ namespace KoePilot.Windows
                     try
                     {
                         await socket.SendTextAsync(
-                            RealtimeProtocol.BuildDashScopeWsSessionUpdate("", prefs.LiveScreen, false, false, guideOnly, appSummary, memorySummary, false, wireSpeak, independent, prefs.LiveSilenceMs),
+                            RealtimeProtocol.BuildDashScopeWsSessionUpdate("", prefs.LiveScreen, false, false, guideOnly, appSummary, memorySummary, false, wireSpeak, independent, prefs.LiveSilenceMs, prefs.CustomInstructions),
                             lifetime.Token);
                         return;
                     }

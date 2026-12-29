@@ -38,7 +38,9 @@ namespace KoePilot.Windows
         static HookProc mouseProc, keyProc;
         static volatile bool installed;
         static volatile bool armed;
+        static int takeoverNotified;
         static string lastError = "";
+        internal static event Action<TakeoverSource> TakeoverTriggered;
         static int callbackErrors;
         static int hiddenButtons;
         static readonly bool[] HiddenKeys = new bool[256];
@@ -97,17 +99,30 @@ namespace KoePilot.Windows
             }
         }
 
+        static void NotifyTakeover(TakeoverSource source)
+        {
+            if (Interlocked.CompareExchange(ref takeoverNotified, 1, 0) != 0) return;
+            var handler = TakeoverTriggered;
+            if (handler == null) return;
+            ThreadPool.QueueUserWorkItem(delegate {
+                try { handler(source); }
+                catch (Exception) { }
+            });
+        }
+
         internal static void Arm(bool on)
         {
             if (on)
             {
                 PointerLease.Current.ClearTakeover();
+                Interlocked.Exchange(ref takeoverNotified, 0);
                 armed = true;
                 EnsureStarted();
             }
             else
             {
                 armed = false;
+                Interlocked.Exchange(ref takeoverNotified, 0);
                 PointerLease.Current.ClearTakeover();
             }
         }
@@ -238,7 +253,9 @@ namespace KoePilot.Windows
                 lease.ReleaseParked();
                 return false;
             }
+            bool wasPending = lease.TakeoverPending;
             PointerLease.Verdict verdict = lease.OnMove(dx, dy, PointerLease.NowMs);
+            if (!wasPending && lease.TakeoverPending) NotifyTakeover(TakeoverSource.PointerMove);
             bool hide = verdict.Hide;
             if (verdict.Warp.HasValue)
             {
@@ -272,10 +289,12 @@ namespace KoePilot.Windows
             if (verdict.Hide)
             {
                 // OnPress already registered the takeover for an active loan.
+                NotifyTakeover(TakeoverSource.PointerClick);
             }
             else if (hide || maybeArmed)
             {
-                lease.RequestTakeover();
+                lease.RequestTakeover(TakeoverSource.PointerClick);
+                NotifyTakeover(TakeoverSource.PointerClick);
             }
             if (verdict.Warp.HasValue) SetCursorPos(verdict.Warp.Value.X, verdict.Warp.Value.Y);
             return hide;
@@ -289,7 +308,15 @@ namespace KoePilot.Windows
             bool maybeArmed = armed;
             PointerLease.Verdict verdict = lease.OnPress(PointerLease.NowMs);
             bool hide = verdict.Hide || keys;
-            if (!verdict.Hide && (hide || maybeArmed)) lease.RequestTakeover();
+            if (!verdict.Hide && (hide || maybeArmed))
+            {
+                lease.RequestTakeover(TakeoverSource.PointerWheel);
+                NotifyTakeover(TakeoverSource.PointerWheel);
+            }
+            else if (verdict.Hide)
+            {
+                NotifyTakeover(TakeoverSource.PointerWheel);
+            }
             if (verdict.Warp.HasValue) SetCursorPos(verdict.Warp.Value.X, verdict.Warp.Value.Y);
             return hide;
         }
@@ -339,6 +366,7 @@ namespace KoePilot.Windows
                 }
                 return false;
             }
+            if (vk == 0x1B) return false; // Escape is always a hard stop, never a soft takeover pause.
             if (IsModifierOrLock(vk)) return false;
             PointerLease lease = PointerLease.Current;
             if (lease.KeysHeld)
@@ -346,12 +374,17 @@ namespace KoePilot.Windows
                 // The executor is holding keys down; a real key would become a
                 // shortcut nobody meant. Hold it back until it is released.
                 HiddenKeys[vk] = true;
-                lease.RequestTakeover();
+                lease.RequestTakeover(TakeoverSource.Keyboard);
+                NotifyTakeover(TakeoverSource.Keyboard);
                 return true;
             }
             if (IsOwnForeground()) return false;
             if (IsKoePilotHotkey(vk)) return false;
-            if (armed) lease.RequestTakeover();
+            if (armed)
+            {
+                lease.RequestTakeover(TakeoverSource.Keyboard);
+                NotifyTakeover(TakeoverSource.Keyboard);
+            }
             return false;
         }
 

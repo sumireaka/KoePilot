@@ -473,6 +473,8 @@ namespace KoePilot.Windows
 
                             await VerifyLookCloser(controller, server);
                             await VerifyLookBack(controller, server);
+                            await VerifyEarlyClauseFlow(controller);
+                            await VerifyTakeoverSoftPauseAndHardStop(controller);
                             await VerifyAgentLoop(controller);
 
                             // 5. Compact Launcher pill expands & collapses cleanly
@@ -734,6 +736,219 @@ namespace KoePilot.Windows
             {
                 controller.CaptureTask = capture;
                 controller.DispatchTask = dispatch;
+            }
+        }
+
+        // P0-B: verify talk-while-acting early leading clause, revision cancellation,
+        // duplicate partial/final deduplication, speaker-listen isolation, and voiceprint protection.
+        static async Task VerifyEarlyClauseFlow(PanelController controller)
+        {
+            var prevFactory = controller.LiveFactory;
+            var prevPlayer = controller.ControlPlayer;
+            var prevOpen = controller.LocalOpen;
+            var prevSpeaker = controller.SpeakerTranscriber;
+            var prevProbe = controller.ExternalMediaProbe;
+            var view = controller.View;
+            var asr = new AsrFixture();
+            int plays = 0, opens = 0;
+            controller.ExternalMediaProbe = () => false;
+            controller.ControlPlayer = (target, cmd, ct) => {
+                if (cmd.Kind == PlaybackCommand.Mode.Play) System.Threading.Interlocked.Increment(ref plays);
+                return Task.FromResult(PlaybackResult.Applied("已开始播放视频。", true));
+            };
+            controller.LocalOpen = name => {
+                if (name == "B站") System.Threading.Interlocked.Increment(ref opens);
+            };
+            controller.SpeakerTranscriber = delegate {
+                return Task.FromResult("帮我播放这个视频，然后你帮我盯着画面");
+            };
+            controller.LiveFactory = p => asr.Session();
+            try
+            {
+                Click(view, "LiveToggle");
+                await WaitFor(view, "实时通话中");
+
+                // 1. Compound utterance: 1st partial prepares only; 2nd stable partial starts Play BEFORE final!
+                asr.Bridge.EmitLocalSpeech();
+                asr.Say(1, "帮我播放这个视频，然后你帮我盯", false);
+                await Task.Delay(80);
+                if (plays != 0) throw new Exception("1st partial must only prepare, not execute Play.");
+
+                asr.Say(1, "帮我播放这个视频，然后你帮我盯着画面", false);
+                for (int i = 0; i < 40 && plays == 0; i++) await Task.Delay(25);
+                if (plays != 1) throw new Exception("2nd stable partial did not start early Play before final.");
+
+                // 3rd duplicate partial & final + duplicate final must NOT repeat Play!
+                asr.Say(1, "帮我播放这个视频，然后你帮我盯着画面", false);
+                await Task.Delay(60);
+                asr.Say(1, "帮我播放这个视频，然后你帮我盯着画面。");
+                asr.Say(1, "帮我播放这个视频，然后你帮我盯着画面。");
+                await Task.Delay(140);
+                if (plays != 1) throw new Exception("Duplicate partial/final repeated early Play: plays=" + plays);
+                if (!((TextBlock)view.FindName("ReplyText")).Text.Contains("播放"))
+                    throw new Exception("Completion feedback inconsistent with early Play.");
+
+                // 2. Revision "播放……不对，先别播放" cancels prep and never triggers Play!
+                asr.Bridge.EmitLocalSpeech();
+                asr.Say(2, "帮我播放这个视频，然后你帮我盯", false);
+                await Task.Delay(50);
+                asr.Say(2, "播放……不对，先别播放", false);
+                await Task.Delay(60);
+                asr.Say(2, "播放……不对，先别播放。");
+                await Task.Delay(120);
+                if (plays != 1) throw new Exception("Revised utterance triggered Play despite cancellation.");
+
+                // 3. External speaker transcription must NEVER trigger early or final commands!
+                Click(view, "ListenSpeaker");
+                await Task.Delay(140);
+                if (plays != 1) throw new Exception("External speaker transcript triggered Play.");
+
+                // 4. Early open + duplicate prevention on final
+                asr.Bridge.EmitLocalSpeech();
+                asr.Say(3, "帮我打开B站，然后你看一下", false);
+                await Task.Delay(50);
+                if (opens != 0) throw new Exception("1st open partial executed prematurely.");
+                asr.Say(3, "帮我打开B站，然后你看一下首页", false);
+                for (int i = 0; i < 40 && opens == 0; i++) await Task.Delay(25);
+                if (opens != 1) throw new Exception("2nd stable open partial did not open B站 early.");
+                asr.Say(3, "帮我打开B站，然后你看一下首页。");
+                await Task.Delay(140);
+                if (opens != 1) throw new Exception("Final repeated early open B站: opens=" + opens);
+
+                controller.EndLive("", false);
+                await Task.Delay(80);
+                Console.WriteLine("Panel: P0-B early clause started Play/Open before final, cancelled revision, deduplicated final, isolated speaker.");
+            }
+            finally
+            {
+                controller.LiveFactory = prevFactory;
+                controller.ControlPlayer = prevPlayer;
+                controller.LocalOpen = prevOpen;
+                controller.SpeakerTranscriber = prevSpeaker;
+                controller.ExternalMediaProbe = prevProbe;
+            }
+        }
+
+        // P0-D: verify user pointer takeover soft-pauses cleanly, preserves task context,
+        // displays clear HUD status, recaptures fresh on resume, and keeps hard stops strict.
+        static async Task VerifyTakeoverSoftPauseAndHardStop(PanelController controller)
+        {
+            using (var fast = new DualBrainTests.MockChatServer())
+            {
+                var path = Path.Combine(Path.GetTempPath(), "KoePilot-Takeover-" + Guid.NewGuid().ToString("N") + ".dat");
+                new Preferences {
+                    Url = fast.Url, Model = "local-takeover", LiveScreen = false, SchemaVersion = 2
+                }.Save(path);
+                try
+                {
+                    using (var tc = new PanelController(path))
+                    {
+                        tc.ArmHardwareTakeover = false;
+                        var tView = tc.View;
+                        var tStatus = (TextBlock)tView.FindName("Status");
+                        var tCapsule = (TextBlock)tView.FindName("CapsuleText");
+                        var tBanner = (TextBlock)tView.FindName("BannerText");
+                        var tPause = (Button)tView.FindName("PauseAuto");
+                        var jpeg = RealtimeTests.MakeSampleJpeg();
+                        int captures = 0, dispatches = 0, cancelledInFlight = 0;
+                        var step2Entered = new System.Threading.ManualResetEventSlim(false);
+                        var step2Cancelled = new System.Threading.ManualResetEventSlim(false);
+
+                        tc.CaptureTask = (edge, ct, hwnd, goalHint) => {
+                            int n = System.Threading.Interlocked.Increment(ref captures);
+                            var snap = DualBrainTests.MakeFrame(n);
+                            snap.Jpeg = jpeg;
+                            return snap;
+                        };
+                        tc.DispatchTask = (snap, op, ct, hwnd) => {
+                            int d = System.Threading.Interlocked.Increment(ref dispatches);
+                            if (d == 2)
+                            {
+                                step2Entered.Set();
+                                // Simulate an in-flight gesture that immediately observes cancellation on takeover.
+                                if (ct.WaitHandle.WaitOne(3000))
+                                {
+                                    System.Threading.Interlocked.Increment(ref cancelledInFlight);
+                                    step2Cancelled.Set();
+                                    ct.ThrowIfCancellationRequested();
+                                }
+                            }
+                        };
+
+                        fast.Enqueue("{\"message\":\"第一步滚动\",\"action\":{\"kind\":\"scroll\",\"x\":500,\"y\":500,\"delta\":-3}}");
+                        fast.Enqueue("{\"message\":\"第二步点击\",\"action\":{\"kind\":\"click\",\"x\":400,\"y\":400,\"label\":\"条目\"}}");
+                        fast.Enqueue("{\"message\":\"核对后完成\",\"action\":{\"kind\":\"done\",\"completion\":\"verified\",\"evidence\":\"接管恢复后已重新核对完成\"}}");
+
+                        tc.Start();
+                        tc.LaunchAutoGoal("在页面向下滚动并点击条目");
+                        var jobId = tc.TaskState.Current.Id;
+
+                        // Wait until step 2 is actively dispatching, then trigger user pointer takeover!
+                        for (int i = 0; i < 120 && !step2Entered.IsSet; i++) await Task.Delay(25);
+                        if (!step2Entered.IsSet) throw new Exception("Takeover test did not reach step 2 dispatch.");
+
+                        tc.TriggerUserTakeoverForTest(TakeoverSource.PointerMove);
+                        for (int i = 0; i < 40 && !step2Cancelled.IsSet; i++) await Task.Delay(20);
+                        if (cancelledInFlight != 1) throw new Exception("In-flight dispatch was not cancelled immediately on takeover.");
+
+                        await WaitFor(tView, "已暂停");
+                        if (!tCapsule.Text.Contains("你已接管") || !tBanner.Text.Contains("已交还键鼠") ||
+                            (string)tPause.Content != "继续")
+                            throw new Exception("HUD did not clearly show takeover-paused status: capsule='" + tCapsule.Text +
+                                "' banner='" + tBanner.Text + "' btn='" + tPause.Content + "'");
+                        if (tc.TaskState.Current == null || tc.TaskState.Current.Id != jobId ||
+                            tc.TaskState.Current.Phase != LiveTaskPhase.Running)
+                            throw new Exception("Takeover killed or replaced the task instead of soft-pausing.");
+
+                        int capturesWhilePaused = captures;
+                        int callsWhilePaused = fast.Calls;
+                        await Task.Delay(220);
+                        if (captures != capturesWhilePaused || fast.Calls != callsWhilePaused)
+                            throw new Exception("Paused task kept capturing or calling model after takeover.");
+
+                        // Resume via HUD "继续" button -> must recapture fresh frame + pass takeover note + complete same job!
+                        Click(tView, "PauseAuto");
+                        for (int i = 0; i < 160 && tc.TaskState.Current.Phase == LiveTaskPhase.Running; i++)
+                            await Task.Delay(30);
+                        if (tc.TaskState.Current.Id != jobId || tc.TaskState.Current.Phase != LiveTaskPhase.Completed)
+                            throw new Exception("Resumed task after takeover did not complete same job: " + tc.TaskState.Current.Phase);
+                        if (captures <= capturesWhilePaused)
+                            throw new Exception("Resume after takeover did not recapture a fresh frame.");
+                        if (!fast.LastBody.Contains("用户接管暂停"))
+                            throw new Exception("Resume after takeover did not inform model of user takeover.");
+
+                        // Hard stop 1: StopOrHide (■) immediately terminates task (never soft-pauses)
+                        var blockStep = new System.Threading.ManualResetEventSlim(false);
+                        tc.DispatchTask = (snap, op, ct, hwnd) => {
+                            blockStep.Set();
+                            ct.WaitHandle.WaitOne(5000);
+                            ct.ThrowIfCancellationRequested();
+                        };
+                        fast.Enqueue("{\"message\":\"滚动\",\"action\":{\"kind\":\"scroll\",\"x\":500,\"y\":500,\"delta\":-3}}");
+                        tc.LaunchAutoGoal("向下滚动测试急停");
+                        for (int i = 0; i < 100 && !blockStep.IsSet; i++) await Task.Delay(25);
+                        Click(tView, "StopOrHide");
+                        await Task.Delay(100);
+                        if (tc.TaskState.Current.Phase != LiveTaskPhase.Cancelled || tStatus.Text == "自动操控中" || tStatus.Text == "已暂停")
+                            throw new Exception("Hard StopOrHide did not terminate task cleanly: " + tc.TaskState.Current.Phase);
+
+                        // Hard stop 2: System lock/sleep immediately terminates task
+                        blockStep.Reset();
+                        fast.Enqueue("{\"message\":\"滚动\",\"action\":{\"kind\":\"scroll\",\"x\":500,\"y\":500,\"delta\":-3}}");
+                        tc.LaunchAutoGoal("向下滚动测试锁屏急停");
+                        for (int i = 0; i < 100 && !blockStep.IsSet; i++) await Task.Delay(25);
+                        tc.SuspendForSystem("lock_test");
+                        await Task.Delay(100);
+                        if (tc.TaskState.Current.Phase != LiveTaskPhase.Cancelled || tStatus.Text == "自动操控中" || tStatus.Text == "已暂停")
+                            throw new Exception("System lock did not hard-stop task cleanly: " + tc.TaskState.Current.Phase);
+
+                        Console.WriteLine("Panel: P0-D user takeover soft-paused, preserved context, recaptured on resume, and kept hard stops strict.");
+                    }
+                }
+                finally
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
             }
         }
 

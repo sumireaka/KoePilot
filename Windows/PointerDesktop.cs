@@ -70,12 +70,12 @@ namespace KoePilot.Windows
         }
 
         // Called from the auto loop's guards. A real click/wheel/key during an
-        // armed task or a moving pointer loan stops before the next action.
+        // armed task or a moving pointer loan yields control cleanly.
         internal static void ThrowIfTakenOver(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             if (PointerLease.Current.TakeoverPending)
-                throw new InvalidOperationException("检测到手动键盘或鼠标输入，已交还控制权并停止自动操控。");
+                throw new UserTakeoverException(PointerLease.Current.LastTakeoverSource);
         }
 
         // Used when a run ends normally with the pointer still parked over a

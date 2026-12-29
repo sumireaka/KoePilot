@@ -108,7 +108,10 @@ namespace KoePilot.Windows
             if (Regex.IsMatch(text.Replace("能不能","").Replace("可不可以",""),@"不要|不用|别|不是|不能|怎么|如何|为什么|刚才|已经|在哪|第.+集|能否解释|还没|没让|不想|不需要")) return null;
             string s=Regex.Replace(Prefix.Replace(text.Replace("可不可以","可以"),""),@"(可以吗|好吗|行吗|好不好|一下吧|一下|吧|吗|呀|啊|啦)$","");
             if (s=="暂停播放" || s=="暂停视频" || s=="暂停音乐" || s=="暂停一下视频" || (s=="暂停" && text.Contains("视频"))) return New(Mode.Pause);
-            if (s=="继续播放" || s=="恢复播放" || s=="继续播" || s=="继续播放视频" || s=="开始播放" || s=="播放视频") return New(Mode.Play);
+            if (s=="继续播放" || s=="恢复播放" || s=="继续播" || s=="继续播放视频" || s=="开始播放" || s=="播放视频" ||
+                s=="播放这个视频" || s=="播放这段视频" || s=="播放当前视频" || s=="播放一下视频" ||
+                ((s=="播放" || s=="播放这个") && (text.Contains("视频") || text.Contains("电影") || text.Contains("音频") || text.Contains("音乐"))))
+                return New(Mode.Play);
             if (s=="下一首" || s=="切歌") return New(Mode.Next);
             if (s=="上一首") return New(Mode.Previous);
             if (s=="从头播放" || s=="从头开始" || s=="重新播放" || s=="跳到开头" || s=="回到开头" || s=="从头再来") return New(Mode.Absolute);

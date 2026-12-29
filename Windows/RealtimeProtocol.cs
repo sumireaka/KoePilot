@@ -468,7 +468,7 @@ namespace KoePilot.Windows
         public static string BuildDashScopeWsSessionUpdate(string voice, bool allowScreen, bool full = true,
             bool includeTools = false, bool guideOnly = false, string appSummary = "", string memorySummary = "",
             bool defaultAudio = false, bool speak = false, bool independent = false,
-            int silenceMs = StreamingAsr.DefaultSilenceMs)
+            int silenceMs = StreamingAsr.DefaultSilenceMs, string customInstructions = "")
         {
             string cleanVoice = speak ? (voice ?? "").Trim() : "";
             var turn = new Dictionary<string, object> {
@@ -479,7 +479,7 @@ namespace KoePilot.Windows
             var session = new Dictionary<string, object> {
                 { "modalities", speak ? new[] { "text", "audio" } : new[] { "text" } },
                 { "input_audio_format", "pcm16" },
-                { "instructions", LiveInstructions(allowScreen, full && includeTools, guideOnly, appSummary, memorySummary) },
+                { "instructions", LiveInstructions(allowScreen, full && includeTools, guideOnly, appSummary, memorySummary, customInstructions) },
                 { "turn_detection", independent ? null : turn }
             };
             if (full)

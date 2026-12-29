@@ -4,6 +4,27 @@ using System.Drawing;
 
 namespace KoePilot.Windows
 {
+    internal enum TakeoverSource
+    {
+        None,
+        PointerMove,
+        PointerClick,
+        PointerWheel,
+        Keyboard,
+        ManualModifier
+    }
+
+    internal sealed class UserTakeoverException : InvalidOperationException
+    {
+        public readonly TakeoverSource TakeoverKind;
+
+        internal UserTakeoverException(TakeoverSource source, string message = null)
+            : base(message ?? "检测到手动键盘或鼠标输入，已交还控制权并暂停自动操控。")
+        {
+            TakeoverKind = source;
+        }
+    }
+
     // Port of SayHand's pointer_lease state machine (MIT, Lenfaa/sayhand).
     // The system pointer belongs to the user. The executor borrows it for a
     // single gesture; the real user's movement during that loan is accumulated
@@ -26,6 +47,8 @@ namespace KoePilot.Windows
         int loanDx, loanDy;
         bool keysHeld;
         int takeoverCount;
+        TakeoverSource lastTakeoverSource;
+        long lastTakeoverMs;
 
         static readonly Stopwatch Clock = Stopwatch.StartNew();
 
@@ -44,15 +67,26 @@ namespace KoePilot.Windows
         internal bool IsBorrowed { get { lock (gate) return hold == Hold.Borrowed; } }
         internal bool KeysHeld { get { lock (gate) return keysHeld; } }
         internal bool TakeoverPending { get { lock (gate) return takeoverCount > 0; } }
+        internal TakeoverSource LastTakeoverSource { get { lock (gate) return lastTakeoverSource; } }
+        internal long LastTakeoverMs { get { lock (gate) return lastTakeoverMs; } }
 
-        internal void RequestTakeover()
+        internal void RequestTakeover(TakeoverSource source = TakeoverSource.Keyboard)
         {
-            lock (gate) takeoverCount++;
+            lock (gate)
+            {
+                takeoverCount++;
+                if (source != TakeoverSource.None) lastTakeoverSource = source;
+                lastTakeoverMs = NowMs;
+            }
         }
 
         internal void ClearTakeover()
         {
-            lock (gate) takeoverCount = 0;
+            lock (gate)
+            {
+                takeoverCount = 0;
+                lastTakeoverSource = TakeoverSource.None;
+            }
         }
 
         internal void HoldKeys(bool down)
@@ -142,7 +176,12 @@ namespace KoePilot.Windows
                     // The old KoePilot glide cancelled once the real cursor
                     // deviated by more than 36 px. Hidden or not, a deliberate
                     // user movement of that size is a takeover request.
-                    if (Math.Abs(loanDx) > 36 || Math.Abs(loanDy) > 36) takeoverCount++;
+                    if (Math.Abs(loanDx) > 36 || Math.Abs(loanDy) > 36)
+                    {
+                        takeoverCount++;
+                        lastTakeoverSource = TakeoverSource.PointerMove;
+                        lastTakeoverMs = nowMs;
+                    }
                     return new Verdict { Hide = true };
                 }
                 hold = Hold.Free;
@@ -162,10 +201,14 @@ namespace KoePilot.Windows
                 if (hold == Hold.Borrowed && nowMs < untilMs)
                 {
                     takeoverCount++;
+                    lastTakeoverSource = TakeoverSource.PointerClick;
+                    lastTakeoverMs = nowMs;
                     return new Verdict { Hide = true };
                 }
                 hold = Hold.Free;
                 takeoverCount++;
+                lastTakeoverSource = TakeoverSource.PointerClick;
+                lastTakeoverMs = nowMs;
                 return new Verdict { Hide = true, Warp = home };
             }
         }

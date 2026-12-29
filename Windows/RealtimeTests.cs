@@ -258,6 +258,11 @@ namespace KoePilot.Windows
             Check(custom.Contains("回答保持简短") && custom.Contains("用户补充偏好") &&
                 custom.IndexOf("你是 KoePilot", StringComparison.Ordinal) < custom.IndexOf("用户补充偏好", StringComparison.Ordinal),
                 "custom instructions append below realtime safety rules");
+            string wsCustom = RealtimeProtocol.BuildDashScopeWsSessionUpdate("Cherry", true, true, true,
+                customInstructions: "操作后多核对一眼。");
+            Check(wsCustom.Contains("操作后多核对一眼") && wsCustom.Contains("用户补充偏好") &&
+                wsCustom.IndexOf("你是 KoePilot", StringComparison.Ordinal) < wsCustom.IndexOf("用户补充偏好", StringComparison.Ordinal),
+                "dashscope ws session update forwards custom instructions below safety rules");
         }
 
         static void TestEventParsing()

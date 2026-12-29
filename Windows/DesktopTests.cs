@@ -39,6 +39,24 @@ namespace KoePilot.Windows
             Check(Desktop.SensitiveControl("确认发布"));
             Check(!Desktop.SensitiveControl("Display settings"));
             Check(!Desktop.SensitiveControl("Open File"));
+            // P0-C UIA fast-path eligibility and browser-process filtering checks
+            Check(Desktop.IsBrowserOrWebProcess("msedge") && Desktop.IsBrowserOrWebProcess("chrome") &&
+                !Desktop.IsBrowserOrWebProcess("notepad") && !Desktop.IsBrowserOrWebProcess("explorer"));
+            var fastFrame = new DesktopFrame {
+                Controls = new System.Collections.Generic.List<UiaControl> {
+                    new UiaControl { Id = 1, Role = "Button", Name = "下一页" },
+                    new UiaControl { Id = 2, Role = "Button", Name = "确定" },
+                    new UiaControl { Id = 3, Role = "Button", Name = "重复项" },
+                    new UiaControl { Id = 4, Role = "Button", Name = "重复项" },
+                    new UiaControl { Id = 5, Role = "Edit", Name = "搜索框", Editable = true }
+                }
+            };
+            Check(Desktop.IsLowRiskUiaFastPathControl(fastFrame, fastFrame.Controls[0]));
+            Check(!Desktop.IsLowRiskUiaFastPathControl(fastFrame, fastFrame.Controls[1])); // high-risk label
+            Check(!Desktop.IsLowRiskUiaFastPathControl(fastFrame, fastFrame.Controls[2])); // ambiguous duplicate
+            Check(!Desktop.IsLowRiskUiaFastPathControl(fastFrame, fastFrame.Controls[4])); // editable
+            fastFrame.SkipUiaFastPath = true;
+            Check(!Desktop.IsLowRiskUiaFastPathControl(fastFrame, fastFrame.Controls[0])); // fallback flag respected
             Check(Desktop.Validate(new AgentAction { Kind = "scroll", Delta = -5, X = 500, Y = 1000 }));
             Check(!Desktop.Validate(new AgentAction { Kind = "type", Text = "a中文\U0001F331" }));
             Check(!Desktop.Validate(new AgentAction { Kind = "key", Key = "ctrl+f" }));

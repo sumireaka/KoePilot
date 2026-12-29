@@ -20,16 +20,15 @@ namespace KoePilot.Windows
         readonly Window layer;
         readonly DispatcherTimer timer;
         readonly Canvas canvas;
-        readonly IntPtr target;
-        readonly RectI original;
+        IntPtr target;
+        RectI original;
+        RectI currentArea;
         readonly IntPtr panel;
-        readonly Brush ink;
+        Brush ink;
+        bool disposed;
         public Annotation(IntPtr panel, IntPtr target, RectI original, RectI area, AgentAction action)
         {
-            this.target = target;
-            this.original = original;
             this.panel = panel;
-            ink = new SolidColorBrush(Policy.Active(action) ? Color.FromRgb(192, 77, 5) : Color.FromRgb(6, 96, 226));
             canvas = new Canvas { IsHitTestVisible = false };
             layer = new Window {
                 Width = 1, Height = 1, Left = 0, Top = 0, ShowActivated = false, Topmost = true,
@@ -43,19 +42,51 @@ namespace KoePilot.Windows
                 Native.SetWindowLong(handle, -20, style | 0x20 | 0x80 | 0x08000000);
                 if (!CaptureVisibleForTest) Native.SetWindowDisplayAffinity(handle, 0x00000011);
             };
-            layer.Show();
-            var hwnd = new WindowInteropHelper(layer).Handle;
-            Native.SetWindowPos(hwnd, new IntPtr(-1), area.Left, area.Top, area.Width, area.Height, 0x10);
-            var scale = PresentationSource.FromVisual(layer).CompositionTarget.TransformFromDevice;
-            double w = area.Width * scale.M11;
-            double h = area.Height * scale.M22;
-            layer.Width = w;
-            layer.Height = h;
-            Native.SetWindowPos(hwnd, new IntPtr(-1), area.Left, area.Top, area.Width, area.Height, 0x10);
-            Draw(canvas, w, h, action, ink);
             timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
             timer.Tick += Watch;
+            Update(target, original, area, action);
+        }
+
+        internal bool IsDisposed { get { return disposed; } }
+
+        internal void Update(IntPtr target, RectI original, RectI area, AgentAction action)
+        {
+            if (disposed) return;
+            this.target = target;
+            this.original = original;
+            ink = new SolidColorBrush(Policy.Active(action) ? Color.FromRgb(192, 77, 5) : Color.FromRgb(6, 96, 226));
+            canvas.Children.Clear();
+            bool needShow = !layer.IsVisible;
+            bool areaChanged = currentArea != area || needShow;
+            if (needShow) layer.Show();
+            var hwnd = new WindowInteropHelper(layer).Handle;
+            var source = PresentationSource.FromVisual(layer);
+            double sx = 1.0, sy = 1.0;
+            if (source != null && source.CompositionTarget != null)
+            {
+                var scale = source.CompositionTarget.TransformFromDevice;
+                sx = scale.M11;
+                sy = scale.M22;
+            }
+            double w = area.Width * sx;
+            double h = area.Height * sy;
+            if (areaChanged)
+            {
+                currentArea = area;
+                Native.SetWindowPos(hwnd, new IntPtr(-1), area.Left, area.Top, area.Width, area.Height, 0x10);
+                layer.Width = w;
+                layer.Height = h;
+                Native.SetWindowPos(hwnd, new IntPtr(-1), area.Left, area.Top, area.Width, area.Height, 0x10);
+            }
+            Draw(canvas, w, h, action, ink);
             timer.Start();
+        }
+
+        internal void Hide()
+        {
+            if (disposed) return;
+            timer.Stop();
+            canvas.Children.Clear();
         }
 
         void Watch(object sender, EventArgs args)
@@ -139,8 +170,11 @@ namespace KoePilot.Windows
 
         public void Dispose()
         {
+            if (disposed) return;
+            disposed = true;
             timer.Stop();
-            if (layer.IsVisible) layer.Close();
+            canvas.Children.Clear();
+            try { layer.Close(); } catch (Exception) { }
         }
     }
 

@@ -19,7 +19,7 @@ namespace KoePilot.Windows
         readonly HashSet<string> responses = new HashSet<string>(StringComparer.Ordinal);
         long input, output, audioInput, videoInput, audioOutput, asrBytes;
         int metered, missing;
-        bool firstText, firstAudio, finished, gotAudioIn, gotVisualIn, gotAudioOut;
+        bool firstText, firstAudio, firstAction, finished, gotAudioIn, gotVisualIn, gotAudioOut;
 
         internal LiveTelemetry(Timeline timeline, Preferences prefs, string mode, Func<long> clock = null)
         {
@@ -52,6 +52,7 @@ namespace KoePilot.Windows
             lock (gate)
             {
                 if (finished || timeline == null) return;
+                if (stage == "local_onset") firstAction = false;
                 var fields = new Dictionary<string, string> {
                     { "session", session }, { "mode", mode }, { "model", model },
                     { "since_start_ms", ElapsedMs.ToString(CultureInfo.InvariantCulture) }
@@ -59,6 +60,33 @@ namespace KoePilot.Windows
                 if (!String.IsNullOrEmpty(value)) fields["value"] = value;
                 timeline.Record("live.metric", stage, fields);
             }
+        }
+
+        internal void MarkFirstAction(string route)
+        {
+            lock (gate)
+            {
+                if (finished || firstAction) return;
+                firstAction = true;
+                Mark("first_action_dispatched", route ?? "");
+            }
+        }
+
+        internal void ResetTurnAction()
+        {
+            lock (gate) { firstAction = false; }
+        }
+
+        internal void MarkEarlyClause(string state, string kind = "")
+        {
+            if (String.IsNullOrEmpty(state)) return;
+            Mark("early_clause_" + state, kind ?? "");
+        }
+
+        internal void MarkControlStop(string stage, string source = "")
+        {
+            if (String.IsNullOrEmpty(stage)) return;
+            Mark(stage, source ?? "");
         }
 
         internal void ResponseStarted()

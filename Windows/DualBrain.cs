@@ -135,6 +135,13 @@ namespace KoePilot.Windows
             obstacleCount = 0;
         }
 
+        internal void RecordTakeoverInterrupt(string note)
+        {
+            if (pendingPlan != null) { pendingPlan.Dispose(); pendingPlan = null; }
+            samples = null;
+            kvSession.RecordLosslessInterrupt(note);
+        }
+
         void RememberStageEvidence(string item)
         {
             string clean = (item ?? "").Trim();

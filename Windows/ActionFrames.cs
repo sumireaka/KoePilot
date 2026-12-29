@@ -21,6 +21,7 @@ namespace KoePilot.Windows
             DesktopFrame target;
             int owner, epoch, stamp, interval, due;
             Bitmap latest;
+            int[] latestMotion;
             int[] motion;
             bool stopped, feeding, reusable;
             Task worker;
@@ -44,8 +45,14 @@ namespace KoePilot.Windows
                 target = null;
                 feeding = reusable = false;
                 motion = null;
+                latestMotion = null;
                 if (latest != null) { latest.Dispose(); latest = null; }
                 Monitor.PulseAll(gate);
+            }
+
+            internal void Invalidate()
+            {
+                lock (gate) Clear();
             }
 
             internal void Watch(DesktopFrame frame)
@@ -65,14 +72,23 @@ namespace KoePilot.Windows
 
             internal Bitmap Take(DesktopFrame current)
             {
+                int[] ignored;
+                return Take(current, out ignored);
+            }
+
+            internal Bitmap Take(DesktopFrame current, out int[] precomputedMotion)
+            {
                 lock (gate)
                 {
                     Bitmap result = null;
+                    precomputedMotion = null;
                     if (reusable && !token.IsCancellationRequested &&
                         CanReuse(target, current, owner, revision(), stamp, Environment.TickCount))
                     {
                         result = latest;
+                        precomputedMotion = latestMotion;
                         latest = null; // Ownership moves to CaptureScreen.
+                        latestMotion = null;
                     }
                     Clear();
                     return result;
@@ -132,6 +148,7 @@ namespace KoePilot.Windows
                             latest = back;
                             back = old;
                             stamp = started;
+                            latestMotion = pixels;
                             motion = pixels;
                             reusable = false;
                             int elapsed = unchecked(Environment.TickCount - started);
@@ -163,10 +180,13 @@ namespace KoePilot.Windows
                     feeding = true;
                     reusable = false;
                     motion = null;
-                    interval = !navigation || before.Speed == ActionSpeed.Deliberate ? 58 :
-                        before.Speed == ActionSpeed.Fast ? 25 : 50;
+                    interval = before.Speed == ActionSpeed.Deliberate ? 58 :
+                        navigation ? (before.Speed == ActionSpeed.Fast ? 25 : 50) :
+                        (before.Speed == ActionSpeed.Fast ? 26 : 40);
                     // Let the compositor present the first post-input update.
-                    due = unchecked(Environment.TickCount + (!navigation ? 30 : before.Speed == ActionSpeed.Fast ? 6 : 18));
+                    due = unchecked(Environment.TickCount + (navigation
+                        ? (before.Speed == ActionSpeed.Fast ? 6 : 18)
+                        : (before.Speed == ActionSpeed.Deliberate ? 30 : before.Speed == ActionSpeed.Fast ? 12 : 22)));
                     Monitor.PulseAll(gate);
                     try
                     {
@@ -185,7 +205,9 @@ namespace KoePilot.Windows
                                 continue;
                             }
                             if (elapsed >= reaction.Limit) break;
-                            reusable = navigation && reaction.Reacted;
+                            // Any settled post-action frame on the same verified surface is eligible
+                            // for fresh reuse within 120ms; unchanged/limit/focus-shift frames are never reused.
+                            reusable = reaction.Reacted;
                             return reaction.Reacted ? "settled" : "unchanged";
                         }
                         return "limit";

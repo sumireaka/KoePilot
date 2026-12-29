@@ -25,6 +25,7 @@ namespace KoePilot.Windows
         public int X, Y, W, H; // normalized 0..1000 center (X, Y) and size (W, H)
         public Rectangle ScreenRect;
         public bool Editable;
+        public int[] RuntimeId;
     }
 
     internal sealed class DesktopFrame
@@ -47,6 +48,8 @@ namespace KoePilot.Windows
         internal TypedFeedback BeforeTyping;
         internal ActionSpeed Speed = ActionSpeed.Balanced;
         internal bool StreamCapture;
+        internal bool UsedUiaFastPath;
+        internal bool SkipUiaFastPath;
         internal ActionBatch ActiveBatch;
         internal TextInputLicense TypingLicense;
         internal string TypingGoal;
@@ -311,6 +314,11 @@ namespace KoePilot.Windows
 
         internal static DesktopFrame CaptureScreen(int maxEdge, CancellationToken token, IntPtr preferredExternal, string goalHint, ActionFrames frames)
         {
+            return CaptureScreen(maxEdge, token, preferredExternal, goalHint, frames, true);
+        }
+
+        internal static DesktopFrame CaptureScreen(int maxEdge, CancellationToken token, IntPtr preferredExternal, string goalHint, ActionFrames frames, bool needModelAssets)
+        {
             token.ThrowIfCancellationRequested();
             if (maxEdge < 1 || maxEdge > 8192) throw new ArgumentOutOfRangeException("maxEdge");
             IntPtr fg = Foreground();
@@ -335,11 +343,12 @@ namespace KoePilot.Windows
                 IsFullScreen = true,
                 Title = fgTitle.Length > 0 ? "屏幕 · " + fgTitle : "主屏幕"
             };
-            var controls=isOwn ? null : BeginControls(inspectHwnd,bounds,goalHint,token);
-            var captureTimer=Stopwatch.StartNew();
-            // Only the last settled post-action sample is eligible. Controls,
-            // display identity, title and the privacy gate are always fresh.
-            var matched = frames == null || fg != inspectHwnd ? null : frames.Take(result);
+            var controls = (isOwn || !needModelAssets) ? null : BeginControls(inspectHwnd, bounds, goalHint, fgProc, token);
+            var captureTimer = Stopwatch.StartNew();
+            // Only a settled post-action sample on the same surface is eligible.
+            // Controls, display identity, title and the privacy gate are always fresh.
+            int[] precomputedMotion = null;
+            var matched = frames == null || fg != inspectHwnd ? null : frames.Take(result, out precomputedMotion);
             result.StreamCapture = matched != null;
             using (var full = matched ?? new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb))
             {
@@ -347,21 +356,54 @@ namespace KoePilot.Windows
                     using (var g = Graphics.FromImage(full))
                         g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
                 token.ThrowIfCancellationRequested();
-                Rectangle localCrop = new Rectangle(0, 0, bounds.Width, bounds.Height);
-                result.Motion = ReadPixels(full);
-                result.Samples = Sample(full, localCrop);
-                int outW, outH;
-                AlignViTDimensions(bounds.Width, bounds.Height, maxEdge, out outW, out outH);
-                result.Width = outW;
-                result.Height = outH;
-                using (var preview = Resize(full, localCrop, result.Width, result.Height))
-                    result.Jpeg = EncodeJpeg(preview, 78L);
+                PopulateCapturedBitmap(result, full, new Rectangle(0, 0, bounds.Width, bounds.Height), maxEdge, needModelAssets, precomputedMotion);
             }
-            int budget=(int)Math.Max(0,185-captureTimer.ElapsedMilliseconds);
-            if (controls!=null && controls.Wait(budget,token)) result.Controls=controls.Result;
+            int budget = (int)Math.Max(0, 185 - captureTimer.ElapsedMilliseconds);
+            if (controls != null && controls.Wait(budget, token)) result.Controls = controls.Result;
             token.ThrowIfCancellationRequested();
-            if (!CaptureStillCurrent(result,fg)) throw new FocusChanged();
+            if (!CaptureStillCurrent(result, fg)) throw new FocusChanged();
             return result;
+        }
+
+        internal static DesktopFrame ProcessCapturedBitmapForBench(Bitmap full, Rectangle crop, int outW, int outH, bool encodeJpeg, int[] precomputedMotion = null)
+        {
+            var result = new DesktopFrame { Width = outW, Height = outH, Bounds = crop, OriginalBounds = crop };
+            PopulateCapturedBitmap(result, full, crop, Math.Max(outW, outH), encodeJpeg, precomputedMotion);
+            return result;
+        }
+
+        static void PopulateCapturedBitmap(DesktopFrame result, Bitmap full, Rectangle localCrop, int maxEdge, bool encodeJpeg, int[] precomputedMotion = null)
+        {
+            result.Motion = (precomputedMotion != null && precomputedMotion.Length == GridWidth * GridHeight)
+                ? precomputedMotion
+                : ReadPixels(full);
+            int outW, outH;
+            AlignViTDimensions(localCrop.Width, localCrop.Height, maxEdge, out outW, out outH);
+            result.Width = outW;
+            result.Height = outH;
+            if (encodeJpeg)
+            {
+                bool sameSize = localCrop.X == 0 && localCrop.Y == 0 &&
+                    localCrop.Width == full.Width && localCrop.Height == full.Height &&
+                    outW == full.Width && outH == full.Height;
+                if (sameSize)
+                {
+                    result.Samples = Sample(full, localCrop);
+                    result.Jpeg = EncodeJpeg(full, 78L);
+                }
+                else
+                {
+                    using (var preview = Resize(full, localCrop, result.Width, result.Height))
+                    {
+                        result.Samples = Sample(preview, new Rectangle(0, 0, preview.Width, preview.Height));
+                        result.Jpeg = EncodeJpeg(preview, 78L);
+                    }
+                }
+            }
+            else
+            {
+                result.Samples = Sample(full, localCrop);
+            }
         }
 
         // Latest-frame-wins background slot used only during a live call with
@@ -534,17 +576,19 @@ namespace KoePilot.Windows
             result.Jpeg = EncodeJpeg(preview, 65L);
         }
 
+        static readonly ImageCodecInfo JpegCodec =
+            ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
+
         static byte[] EncodeJpeg(Bitmap bitmap, long quality)
         {
             using (var stream = new MemoryStream())
             {
-                var codec = ImageCodecInfo.GetImageEncoders().FirstOrDefault(c => c.FormatID == ImageFormat.Jpeg.Guid);
-                if (codec != null)
+                if (JpegCodec != null)
                 {
                     using (var ep = new EncoderParameters(1))
                     {
                         ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
-                        bitmap.Save(stream, codec, ep);
+                        bitmap.Save(stream, JpegCodec, ep);
                     }
                 }
                 else
@@ -590,10 +634,22 @@ namespace KoePilot.Windows
             return titleStr;
         }
 
+        static readonly HashSet<string> BrowserOrWebProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "iexplore", "360chrome", "qqbrowser",
+            "electron", "msedgewebview2", "bilibili", "wechat", "weixin", "qq", "dingtalk", "feishu", "lark",
+            "slack", "discord", "notion", "obsidian", "spotify", "code", "cursor", "teams"
+        };
+
+        internal static bool IsBrowserOrWebProcess(string processName)
+        {
+            if (String.IsNullOrWhiteSpace(processName)) return false;
+            return BrowserOrWebProcesses.Contains(processName.Trim());
+        }
+
         // Bounded, privacy-filtered Windows UI Automation snapshot for accurate small-target grounding
         // and click_element execution. For browsers, descends into ControlType.Document so webpage
         // search boxes, episode buttons, and player controls are discovered and prioritized by goal.
-        internal static List<UiaControl> CollectInteractiveControls(IntPtr hwnd, Rectangle frameBounds, int budgetMs, CancellationToken token, string goalHint = null)
+        internal static List<UiaControl> CollectInteractiveControls(IntPtr hwnd, Rectangle frameBounds, int budgetMs, CancellationToken token, string goalHint = null, string processName = null)
         {
             var results = new List<UiaControl>();
             if (hwnd == IntPtr.Zero || frameBounds.Width < 32 || frameBounds.Height < 32) return results;
@@ -604,7 +660,10 @@ namespace KoePilot.Windows
                 if (root == null) return results;
 
                 var goalKeywords = ExtractGoalControlKeywords(goalHint);
-                var doc = FindWebDocument(root);
+                // Only run the expensive Descendants Document probe on browsers / WebView shells;
+                // native Win32/WPF windows (Notepad, Settings, Explorer) skip straight to the cached BFS scan.
+                bool mayHaveWebDoc = String.IsNullOrEmpty(processName) || IsBrowserOrWebProcess(processName);
+                var doc = mayHaveWebDoc ? FindWebDocument(root) : null;
                 if (doc != null && sw.ElapsedMilliseconds < budgetMs)
                     ScanSubtreeControls(doc, frameBounds, results, 20, 460, 64, budgetMs, sw, token);
 
@@ -742,75 +801,105 @@ namespace KoePilot.Windows
             catch (Exception) { return null; }
         }
 
+        static CacheRequest BuildControlCacheRequest()
+        {
+            var req = new CacheRequest {
+                TreeScope = TreeScope.Element,
+                AutomationElementMode = AutomationElementMode.Full
+            };
+            req.Add(AutomationElement.ControlTypeProperty);
+            req.Add(AutomationElement.NameProperty);
+            req.Add(AutomationElement.HelpTextProperty);
+            req.Add(AutomationElement.AutomationIdProperty);
+            req.Add(AutomationElement.BoundingRectangleProperty);
+            req.Add(AutomationElement.IsOffscreenProperty);
+            req.Add(AutomationElement.IsEnabledProperty);
+            req.Add(AutomationElement.IsPasswordProperty);
+            return req;
+        }
+
         static void ScanSubtreeControls(AutomationElement start, Rectangle frameBounds, List<UiaControl> results,
             int maxDepth, int maxVisited, int maxControls, int budgetMs, Stopwatch sw, CancellationToken token)
         {
+            var cacheReq = BuildControlCacheRequest();
             var queue = new Queue<Tuple<AutomationElement, int>>();
-            queue.Enqueue(Tuple.Create(start, 0));
-            int visited = 0;
-
-            while (queue.Count > 0 && visited < maxVisited && results.Count < maxControls && sw.ElapsedMilliseconds < budgetMs)
+            using (cacheReq.Activate())
             {
-                if (token.IsCancellationRequested) break;
-                var pair = queue.Dequeue();
-                var el = pair.Item1;
-                int depth = pair.Item2;
-                visited++;
+                try { start = start.GetUpdatedCache(cacheReq); } catch (Exception) { }
+                queue.Enqueue(Tuple.Create(start, 0));
+                int visited = 0;
 
-                try
+                while (queue.Count > 0 && visited < maxVisited && results.Count < maxControls && sw.ElapsedMilliseconds < budgetMs)
                 {
-                    var cur = el.Current;
-                    if (cur.IsOffscreen || !cur.IsEnabled || cur.IsPassword) continue;
-                    string role = ShortRole(cur.ControlType);
-                    if (role != null)
+                    if (token.IsCancellationRequested) break;
+                    var pair = queue.Dequeue();
+                    var el = pair.Item1;
+                    int depth = pair.Item2;
+                    visited++;
+
+                    try
                     {
-                        var rect = cur.BoundingRectangle;
-                        if (!rect.IsEmpty && rect.Width >= 8 && rect.Height >= 8 &&
-                            rect.Width <= frameBounds.Width * 0.85 && rect.Height <= frameBounds.Height * 0.45)
+                        AutomationElement.AutomationElementInformation cur;
+                        try { cur = el.Cached; }
+                        catch (InvalidOperationException) { cur = el.Current; }
+                        if (cur.IsOffscreen || !cur.IsEnabled || cur.IsPassword) continue;
+                        string role = ShortRole(cur.ControlType);
+                        if (role != null)
                         {
-                            var screenRect = new Rectangle((int)Math.Round(rect.Left), (int)Math.Round(rect.Top),
-                                (int)Math.Round(rect.Width), (int)Math.Round(rect.Height));
-                            var clipped = Rectangle.Intersect(screenRect, frameBounds);
-                            if (clipped.Width >= 6 && clipped.Height >= 6)
+                            var rect = cur.BoundingRectangle;
+                            if (!rect.IsEmpty && rect.Width >= 8 && rect.Height >= 8 &&
+                                rect.Width <= frameBounds.Width * 0.85 && rect.Height <= frameBounds.Height * 0.45)
                             {
-                                string name = CleanControlLabel(cur.Name);
-                                if (name.Length == 0) name = CleanControlLabel(cur.HelpText);
-                                if (!SensitiveControl(name) && !SensitiveControl(cur.AutomationId))
+                                var screenRect = new Rectangle((int)Math.Round(rect.Left), (int)Math.Round(rect.Top),
+                                    (int)Math.Round(rect.Width), (int)Math.Round(rect.Height));
+                                var clipped = Rectangle.Intersect(screenRect, frameBounds);
+                                if (clipped.Width >= 6 && clipped.Height >= 6)
                                 {
-                                    int cx = Math.Max(0, Math.Min(1000, (int)Math.Round(((clipped.Left + clipped.Width / 2.0) - frameBounds.Left) * 1000.0 / Math.Max(1, frameBounds.Width - 1))));
-                                    int cy = Math.Max(0, Math.Min(1000, (int)Math.Round(((clipped.Top + clipped.Height / 2.0) - frameBounds.Top) * 1000.0 / Math.Max(1, frameBounds.Height - 1))));
-                                    int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(clipped.Width * 1000.0 / Math.Max(1, frameBounds.Width))));
-                                    int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(clipped.Height * 1000.0 / Math.Max(1, frameBounds.Height))));
-                                    bool dup = results.Any(r => Math.Abs(r.X - cx) <= 6 && Math.Abs(r.Y - cy) <= 6 && r.Role == role);
-                                    if (!dup && (name.Length > 0 || role == "Edit" || role == "ComboBox"))
+                                    string name = CleanControlLabel(cur.Name);
+                                    if (name.Length == 0) name = CleanControlLabel(cur.HelpText);
+                                    if (!SensitiveControl(name) && !SensitiveControl(cur.AutomationId))
                                     {
-                                        results.Add(new UiaControl {
-                                            Id = results.Count + 1,
-                                            Role = role,
-                                            Name = name,
-                                            X = cx, Y = cy, W = nw, H = nh,
-                                            ScreenRect = clipped,
-                                            Editable = role == "Edit" || role == "ComboBox"
-                                        });
+                                        int cx = Math.Max(0, Math.Min(1000, (int)Math.Round(((clipped.Left + clipped.Width / 2.0) - frameBounds.Left) * 1000.0 / Math.Max(1, frameBounds.Width - 1))));
+                                        int cy = Math.Max(0, Math.Min(1000, (int)Math.Round(((clipped.Top + clipped.Height / 2.0) - frameBounds.Top) * 1000.0 / Math.Max(1, frameBounds.Height - 1))));
+                                        int nw = Math.Max(1, Math.Min(1000, (int)Math.Round(clipped.Width * 1000.0 / Math.Max(1, frameBounds.Width))));
+                                        int nh = Math.Max(1, Math.Min(1000, (int)Math.Round(clipped.Height * 1000.0 / Math.Max(1, frameBounds.Height))));
+                                        bool dup = results.Any(r => Math.Abs(r.X - cx) <= 6 && Math.Abs(r.Y - cy) <= 6 && r.Role == role);
+                                        if (!dup && (name.Length > 0 || role == "Edit" || role == "ComboBox"))
+                                        {
+                                            int[] rid = null;
+                                            if (role != "Edit" && role != "ComboBox" && name.Length > 0)
+                                            {
+                                                try { rid = el.GetRuntimeId(); } catch (Exception) { }
+                                            }
+                                            results.Add(new UiaControl {
+                                                Id = results.Count + 1,
+                                                Role = role,
+                                                Name = name,
+                                                X = cx, Y = cy, W = nw, H = nh,
+                                                ScreenRect = clipped,
+                                                Editable = role == "Edit" || role == "ComboBox",
+                                                RuntimeId = rid
+                                            });
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    if (depth < maxDepth)
-                    {
-                        var child = TreeWalker.ControlViewWalker.GetFirstChild(el);
-                        int siblingCount = 0;
-                        while (child != null && siblingCount < 45 && sw.ElapsedMilliseconds < budgetMs)
+                        if (depth < maxDepth)
                         {
-                            queue.Enqueue(Tuple.Create(child, depth + 1));
-                            siblingCount++;
-                            child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                            var child = TreeWalker.ControlViewWalker.GetFirstChild(el);
+                            int siblingCount = 0;
+                            while (child != null && siblingCount < 45 && sw.ElapsedMilliseconds < budgetMs)
+                            {
+                                queue.Enqueue(Tuple.Create(child, depth + 1));
+                                siblingCount++;
+                                child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+                            }
                         }
                     }
+                    catch (Exception) { }
                 }
-                catch (Exception) { }
             }
         }
 
@@ -1100,7 +1189,9 @@ namespace KoePilot.Windows
             {
                 using (var graphics = Graphics.FromImage(result))
                 {
-                    graphics.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                    graphics.InterpolationMode = InterpolationMode.Bilinear;
+                    graphics.CompositingQuality = CompositingQuality.HighSpeed;
+                    graphics.SmoothingMode = SmoothingMode.HighSpeed;
                     graphics.PixelOffsetMode = PixelOffsetMode.Half;
                     graphics.DrawImage(source, new Rectangle(0, 0, width, height), crop, GraphicsUnit.Pixel);
                 }
@@ -1685,6 +1776,140 @@ namespace KoePilot.Windows
             }
         }
 
+        static readonly Regex FastPathHighRiskLabels = new Regex(
+            @"提交|确认|确定|保存|发送|发布|关闭|退出|删除|清空|支付|付款|购买|下单|结算|转账|授权|卸载|注销|重启|关机|" +
+            @"\b(submit|confirm|ok|save|send|publish|close|quit|exit|delete|remove|pay|buy|checkout|order|transfer|authorize)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static bool IsLowRiskUiaFastPathControl(DesktopFrame frame, UiaControl ctrl)
+        {
+            if (frame == null || ctrl == null || frame.ActiveBatch != null || frame.SkipUiaFastPath) return false;
+            if (ctrl.Editable || String.IsNullOrWhiteSpace(ctrl.Name)) return false;
+            if (ctrl.Role != "Button" && ctrl.Role != "Tab" && ctrl.Role != "Link" && ctrl.Role != "Menu" && ctrl.Role != "Item")
+                return false;
+            if (SensitiveControl(ctrl.Name) || FastPathHighRiskLabels.IsMatch(ctrl.Name)) return false;
+            if (frame.Controls != null)
+            {
+                int matches = 0;
+                foreach (var item in frame.Controls)
+                {
+                    if (item != null && item.Role == ctrl.Role && String.Equals(item.Name, ctrl.Name, StringComparison.Ordinal))
+                    {
+                        matches++;
+                        if (matches > 1) return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        // Guarded native UIA Invoke fast path for verified, unique, low-risk controls.
+        // Avoids borrowing/moving the user's cursor while enforcing all target, occlusion,
+        // sensitive-control, and foreground guards. Returns false to fall back seamlessly
+        // to visual coordinate click if unsupported or unverifiable.
+        static bool TryUiaInvokeFastPath(DesktopFrame frame, UiaControl ctrl, Point targetPt, CancellationToken token)
+        {
+            if (!IsLowRiskUiaFastPathControl(frame, ctrl)) return false;
+            if (!frame.IsFullScreen || frame.CapturedForeground == IntPtr.Zero || frame.ProcessId == 0) return false;
+            try
+            {
+                GuardAuto(frame, token);
+                IntPtr hit = WindowFromPoint(targetPt);
+                if (hit == IntPtr.Zero || GetAncestor(hit, 2) != frame.CapturedForeground) return false;
+
+                var el = AutomationElement.FromPoint(new System.Windows.Point(targetPt.X, targetPt.Y));
+                AutomationElement matched = null;
+                for (int depth = 0; el != null && depth < 5; depth++)
+                {
+                    var cur = el.Current;
+                    if (cur.ProcessId == (int)frame.ProcessId && cur.IsEnabled && !cur.IsOffscreen && !cur.IsPassword &&
+                        ShortRole(cur.ControlType) == ctrl.Role && CleanControlLabel(cur.Name) == ctrl.Name)
+                    {
+                        var r = cur.BoundingRectangle;
+                        if (!r.IsEmpty)
+                        {
+                            int cx = (int)Math.Round(r.Left + r.Width / 2.0);
+                            int cy = (int)Math.Round(r.Top + r.Height / 2.0);
+                            int expX = ctrl.ScreenRect.Left + ctrl.ScreenRect.Width / 2;
+                            int expY = ctrl.ScreenRect.Top + ctrl.ScreenRect.Height / 2;
+                            bool geomOk = Math.Abs(cx - expX) <= 8 && Math.Abs(cy - expY) <= 8 &&
+                                Math.Abs(r.Width - ctrl.ScreenRect.Width) <= 12 &&
+                                Math.Abs(r.Height - ctrl.ScreenRect.Height) <= 12;
+                            bool idOk = ctrl.RuntimeId == null || ctrl.RuntimeId.Length == 0 ||
+                                el.GetRuntimeId().SequenceEqual(ctrl.RuntimeId);
+                            if (geomOk && idOk) { matched = el; break; }
+                        }
+                    }
+                    el = TreeWalker.ControlViewWalker.GetParent(el);
+                }
+                if (matched == null) return false;
+                CheckControl(matched);
+                CheckActionTarget(matched);
+                object rawPattern;
+                if (!matched.TryGetCurrentPattern(InvokePattern.Pattern, out rawPattern)) return false;
+                GuardPoint(frame, targetPt, token);
+                GuardAuto(frame, token);
+                ((InvokePattern)rawPattern).Invoke();
+                ThrowIfTakenOver(token);
+                frame.UsedUiaFastPath = true;
+                return true;
+            }
+            catch (InvalidOperationException) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return false; }
+        }
+
+        // Guarded native UIA ScrollPattern fast path. Avoids borrowing/moving the user's cursor
+        // when the target container exposes ScrollPattern and confirms vertical scroll delta.
+        static bool TryUiaScrollFastPath(DesktopFrame frame, Point target, int delta, CancellationToken token)
+        {
+            if (frame == null || delta == 0 || frame.SkipUiaFastPath ||
+                !frame.IsFullScreen || frame.CapturedForeground == IntPtr.Zero || frame.ProcessId == 0)
+                return false;
+            try
+            {
+                GuardAuto(frame, token);
+                CheckPointSafeForAuto(target);
+                IntPtr hit = WindowFromPoint(target);
+                if (hit == IntPtr.Zero || GetAncestor(hit, 2) != frame.CapturedForeground) return false;
+
+                var el = AutomationElement.FromPoint(new System.Windows.Point(target.X, target.Y));
+                for (int depth = 0; el != null && depth < 7; depth++)
+                {
+                    var cur = el.Current;
+                    if (cur.ProcessId != (int)frame.ProcessId || cur.IsPassword) return false;
+                    CheckControl(el);
+                    object rawPattern;
+                    if (el.TryGetCurrentPattern(ScrollPattern.Pattern, out rawPattern))
+                    {
+                        var sp = (ScrollPattern)rawPattern;
+                        var spCur = sp.Current;
+                        if (spCur.VerticallyScrollable && spCur.VerticalViewSize < 99.5)
+                        {
+                            double before = spCur.VerticalScrollPercent;
+                            if (before < 0 || (delta < 0 && before >= 99.5) || (delta > 0 && before <= 0.5))
+                                return false;
+                            GuardAuto(frame, token);
+                            ScrollAmount amt = Math.Abs(delta) >= 4
+                                ? (delta < 0 ? ScrollAmount.LargeIncrement : ScrollAmount.LargeDecrement)
+                                : (delta < 0 ? ScrollAmount.SmallIncrement : ScrollAmount.SmallDecrement);
+                            sp.ScrollVertical(amt);
+                            double after = sp.Current.VerticalScrollPercent;
+                            if (Math.Abs(after - before) < 0.05) return false;
+                            ThrowIfTakenOver(token);
+                            frame.UsedUiaFastPath = true;
+                            return true;
+                        }
+                    }
+                    el = TreeWalker.ControlViewWalker.GetParent(el);
+                }
+            }
+            catch (InvalidOperationException) { throw; }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { }
+            return false;
+        }
+
         // Smooth Skydive cursor glide & autonomous execution across the desktop/window.
         // Still enforces sensitive app/control blocks, Esc急停, and instant user mouse takeover abort.
         public static void ExecuteAuto(DesktopFrame frame, AgentAction action, CancellationToken token)
@@ -1737,6 +1962,7 @@ namespace KoePilot.Windows
                 Point targetPt = new Point(ctrl.ScreenRect.Left + ctrl.ScreenRect.Width / 2,
                                            ctrl.ScreenRect.Top + ctrl.ScreenRect.Height / 2);
                 if (PanelHandle != IntPtr.Zero) Native.DodgePointIfOverlapping(PanelHandle, targetPt);
+                if (TryUiaInvokeFastPath(frame, ctrl, targetPt, token)) return;
                 var beforeDown=PressGuard(frame,targetPt,token);
                 GuardPoint(frame,targetPt,token);
                 using (var loan = BeginPointerLoan(3000))
@@ -1752,6 +1978,7 @@ namespace KoePilot.Windows
             {
                 Point target = Map(frame.Bounds, action.X, action.Y);
                 if (PanelHandle != IntPtr.Zero) Native.DodgePointIfOverlapping(PanelHandle, target);
+                if (action.Kind == "scroll" && TryUiaScrollFastPath(frame, target, action.Delta, token)) return;
                 Action beforeDown=null;
                 if (action.Kind=="move" || action.Kind=="scroll") CheckPointSafeForAuto(target);
                 else
@@ -2188,11 +2415,11 @@ namespace KoePilot.Windows
                 ThrowIfTakenOver(token);
                 if (GetAsyncKeyState(27) < 0) throw new OperationCanceledException();
                 if (!dragging && (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0))
-                    throw new InvalidOperationException("检测到手动鼠标操作，已停止自动操控。");
+                    throw new UserTakeoverException(TakeoverSource.PointerClick, "检测到手动鼠标操作，已暂停自动操控。");
                 Point actual;
                 if (GetCursorPos(out actual) &&
                     (Math.Abs(actual.X - expected.X) > 36 || Math.Abs(actual.Y - expected.Y) > 36))
-                    throw new InvalidOperationException("检测到你移动了鼠标，已交还控制权。");
+                    throw new UserTakeoverException(TakeoverSource.PointerMove, "检测到你移动了鼠标，已交还控制权并暂停。");
 
                 double u = Math.Min(1.0, (timer.ElapsedMilliseconds + 6) / (double)durationMs);
                 double ease = u * u * (3.0 - 2.0 * u);
