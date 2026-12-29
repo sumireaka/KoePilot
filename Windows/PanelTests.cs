@@ -394,6 +394,8 @@ namespace KoePilot.Windows
                             await Task.Delay(100);
                             if (!fakeBridge.Disposed) throw new Exception("Second hangup did not dispose live bridge.");
                             controller.Configure("LiveTab");
+                            // WPF creates the settings ScrollViewer's visual tree on first layout.
+                            view.UpdateLayout();
                             ((CheckBox)view.FindName("LiveScreen")).IsChecked = true;
                             Click(view, "Save");
                             Click(view, "LiveToggle");
@@ -425,6 +427,7 @@ namespace KoePilot.Windows
                             // Exercise the real panel routing with two isolated sockets, no hardware or account.
                             var separate = new AsrFixture();
                             controller.Configure("LiveTab");
+                            view.UpdateLayout();
                             ((CheckBox)view.FindName("LiveScreen")).IsChecked = false;
                             Click(view, "Save");
                             controller.LiveFactory = p => separate.Session();
