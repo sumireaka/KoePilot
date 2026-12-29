@@ -217,10 +217,12 @@ namespace KoePilot.Windows
         string suppressedResponseId;
         string lastServerError = "";
 
+        internal LiveTelemetry Telemetry { get; set; }
         public bool Connected { get; private set; }
         public bool Muted { get; private set; }
         public bool FiltersPlayback { get { return bridge.FiltersPlayback; } }
         public bool MicrophoneSilent { get { return bridge.MicrophoneSilent; } }
+        internal string AudioHealthState { get { var rtc = bridge as RtcBridge; return rtc == null ? "" : rtc.AudioHealthState ?? ""; } }
         public bool ScreenSharingActive { get { return Connected && prefs.LiveScreen; } }
         public string LastUserUtterance { get; private set; }
         public LivePhase Phase { get; private set; }
@@ -265,6 +267,8 @@ namespace KoePilot.Windows
 
         public async Task StartAsync(CancellationToken token)
         {
+            var realBridge = bridge as RtcBridge;
+            if (realBridge != null) realBridge.Telemetry = Telemetry;
             token.ThrowIfCancellationRequested();
             if (started || disposed) throw new InvalidOperationException("请重新发起实时通话。");
             if (!prefs.LiveReady()) throw new InvalidOperationException("请先在模型设置中填写实时通话服务和模型 ID。");
@@ -358,6 +362,7 @@ namespace KoePilot.Windows
             current.PendingSpeech += () => {
                 if (current == recognizer && !disposed && Connected && !Muted && LocalSpeech != null) LocalSpeech();
             };
+            current.Telemetry = Telemetry;
             recognizer = current;
             await current.Ready;
             if (current == recognizer && !disposed)
@@ -451,6 +456,7 @@ namespace KoePilot.Windows
                 EmitNotice("没听清刚才的话，请再说一次。");
                 return;
             }
+            if (Telemetry != null) Telemetry.Mark("turn_end");
             LastUserUtterance = words;
             EmitUser(words, true);
             // Route synchronously first. Local actions, corrections and explicit
@@ -473,6 +479,7 @@ namespace KoePilot.Windows
         void OnLocalSpeech()
         {
             if (disposed || !Connected || Muted) return;
+            if (Telemetry != null) Telemetry.Mark("local_onset");
             if (LocalSpeech != null) LocalSpeech();
             if (recognizer != null) recognizer.MarkSpeech();
             if (MatchOwner!=null)
@@ -516,6 +523,28 @@ namespace KoePilot.Windows
             }
         }
 
+        // A local PCM chunk can be posted while the actual websocket send is
+        // stuck. Bound that wait separately from the mic's sample-clock check.
+        // No automatic replay or new provider session after an uncertain send.
+        internal static async Task AwaitAudioSend(Task sending, CancellationToken token, int timeoutMs = 6000)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                var timer = Task.Delay(timeoutMs, deadline.Token);
+                var first = await Task.WhenAny(sending, timer).ConfigureAwait(false);
+                if (first != sending)
+                {
+                    // The caller closes the socket; observe an eventual async fault.
+                    var observed = sending.ContinueWith(t => { var error = t.Exception; },
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                    token.ThrowIfCancellationRequested();
+                    throw new TimeoutException("实时音频发送超时。");
+                }
+                deadline.Cancel();
+                await sending.ConfigureAwait(false);
+            }
+        }
+
         async Task PumpAudioQueueAsync()
         {
             try
@@ -537,7 +566,15 @@ namespace KoePilot.Windows
                     {
                         var current = recognizer;
                         if (current == null) continue;
-                        try { await current.SendAsync(chunk); }
+                        try { await AwaitAudioSend(current.SendAsync(chunk), lifetime.Token); }
+                        catch (TimeoutException)
+                        {
+                            if (current == recognizer && !disposed)
+                            {
+                                if (Telemetry != null) Telemetry.Mark("audio_health", "asr_send_stall");
+                                Fail("独立识别服务音频发送超时，请重新接通。");
+                            }
+                        }
                         catch (Exception)
                         {
                             if (current == recognizer && !disposed)
@@ -547,11 +584,19 @@ namespace KoePilot.Windows
                     else
                     {
                         sentAnyAudio = true;
-                        await socket.SendTextAsync(RealtimeProtocol.BuildAudioAppend(chunk), lifetime.Token);
+                        await AwaitAudioSend(socket.SendTextAsync(RealtimeProtocol.BuildAudioAppend(chunk), lifetime.Token), lifetime.Token);
                     }
                 }
             }
             catch (OperationCanceledException) { }
+            catch (TimeoutException)
+            {
+                if (!disposed)
+                {
+                    if (Telemetry != null) Telemetry.Mark("audio_health", "ws_send_stall");
+                    Fail("实时音频发送超时，已断开，请检查网络后重新连接。");
+                }
+            }
             catch (Exception ex)
             {
                 if (!disposed)
@@ -601,6 +646,7 @@ namespace KoePilot.Windows
         {
             if (disposed) return;
             RealtimeEvent ev = RealtimeProtocol.ParseEvent(raw);
+            if (Telemetry != null && ev.Kind == RealtimeEventKind.ResponseDone) Telemetry.RecordUsage(raw);
             // A synthetic silence prefix for vision can generate an empty
             // Omni transcription. Never admit that as a second microphone.
             if (independent && ev.Kind >= RealtimeEventKind.SpeechStarted &&
@@ -644,6 +690,7 @@ namespace KoePilot.Windows
                     {
                         if (Connected && !responseActive && !Muted)
                             SetPhase(LivePhase.Listening, "正在思考…");
+                        if (Telemetry != null) Telemetry.Mark("turn_end");
                         EmitSpeechStopped();
                     }
                     else if (ev.Kind==RealtimeEventKind.UserTranscriptFailed ||
@@ -664,12 +711,14 @@ namespace KoePilot.Windows
                     responseActive = true;
                     activeResponseId = ev.ResponseId ?? "";
                     assistantBuffer.Clear();
+                    if (Telemetry != null) Telemetry.ResponseStarted();
                     bridge.Resume();
                     SetPhase(LivePhase.Speaking, Muted ? "正在回复（已静音）" : "正在回复");
                     break;
 
                 case RealtimeEventKind.AssistantAudioDelta:
                     if (!prefs.SpeakReplies || IsSuppressed(ev.ResponseId)) break;
+                    if (Telemetry != null && ev.AudioBase64.Length > 0) Telemetry.FirstOutput(true);
                     if (!responseActive)
                     {
                         responseActive = true;
@@ -682,6 +731,7 @@ namespace KoePilot.Windows
 
                 case RealtimeEventKind.AssistantTextDelta:
                     if (IsSuppressed(ev.ResponseId)) break;
+                    if (Telemetry != null && ev.Text.Length > 0) Telemetry.FirstOutput(false);
                     if (!responseActive)
                     {
                         responseActive = true;
@@ -698,6 +748,7 @@ namespace KoePilot.Windows
 
                 case RealtimeEventKind.AssistantTextDone:
                     if (IsSuppressed(ev.ResponseId)) break;
+                    if (Telemetry != null && ev.Text.Length > 0) Telemetry.FirstOutput(false);
                     if (ev.Text.Length > 0)
                     {
                         assistantBuffer.Clear();
@@ -845,6 +896,7 @@ namespace KoePilot.Windows
 
         void InterruptPlayback()
         {
+            if (Telemetry != null && responseActive) Telemetry.Mark("interrupt_requested");
             bridge.Interrupt();
             suppressing = true;
             suppressedResponseId = activeResponseId;
@@ -892,7 +944,10 @@ namespace KoePilot.Windows
                 if (disposed || serial != inputSerial) return;
                 await socket.SendTextAsync(RealtimeProtocol.BuildUserText(clean), lifetime.Token);
                 if (!disposed && serial == inputSerial)
+                {
                     await socket.SendTextAsync(RealtimeProtocol.BuildResponseCreate(), lifetime.Token);
+                    if (Telemetry != null) Telemetry.Mark("response_requested");
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception) { Fail("发送文字到百炼实时语音失败，连接已断开。"); }

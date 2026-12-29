@@ -461,6 +461,11 @@ namespace KoePilot.Windows
             return CaptureScreenForLiveRaw(maxEdge, token, preferredExternal);
         }
 
+        internal static DesktopFrame CaptureScreenForLiveFresh(int maxEdge, CancellationToken token, IntPtr preferredExternal)
+        {
+            return CaptureScreenForLiveRaw(maxEdge, token, preferredExternal);
+        }
+
         static DesktopFrame CaptureScreenForLiveRaw(int maxEdge, CancellationToken token, IntPtr preferredExternal)
         {
             if (token.IsCancellationRequested) return null;

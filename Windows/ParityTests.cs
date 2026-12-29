@@ -473,7 +473,7 @@ namespace KoePilot.Windows
             var bridge = new FakeRtcBridge();
             var socket = new FakeRealtimeSocket();
             var prefs = new Preferences {
-                IndependentAsr = false, LiveUrl = "https://dashscope.aliyuncs.com",
+                IndependentAsr = false, LiveScreen = true, LiveUrl = "https://dashscope.aliyuncs.com",
                 LiveModel = "qwen3-omni-flash-realtime",
                 LiveKey = "sk-test-key"
             };
@@ -581,7 +581,7 @@ namespace KoePilot.Windows
                 back.Save(f);
 
                 string statusJson = Program.BuildStatusJson(f, f + ".mem");
-                Check(statusJson.Contains("\"version\":\"0.6.5-rc.2\"") && statusJson.Contains("\"build\":\"0.6.5.2\"") &&
+                Check(statusJson.Contains("\"version\":\"0.6.5-rc.3\"") && statusJson.Contains("\"build\":\"0.6.5.3\"") &&
                     statusJson.Contains("\"voiceprintEnrolled\":false") &&
                     statusJson.Contains("\"visionKeySet\":true") &&
                     !statusJson.Contains("sk-secret-main-key") && !statusJson.Contains("sk-live-secret-key"),

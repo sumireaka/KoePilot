@@ -51,6 +51,8 @@ namespace KoePilot.Windows
                 ChatStreamTests.Run();
                 LongHorizonTests.RunUnit();
                 CostLedgerTests.Run();
+                LiveTelemetryTests.Run();
+                LiveHealthTests.Run();
                 Console.WriteLine("Vision: local HTTP + validation passed");
                 VoiceTests.Run();
                 Console.WriteLine("Voice: ASR configuration + WAV + cancellation passed");
@@ -207,13 +209,15 @@ namespace KoePilot.Windows
                         !String.IsNullOrWhiteSpace(((TextBlock)view.FindName("OwnerState")).Text), "voiceprint management UI");
                     Check(((Border)view.FindName("SettingsRoot")).Visibility == Visibility.Visible, "SettingsRoot hidden");
                     Check(((StackPanel)view.FindName("LivePage")).Visibility == Visibility.Visible, "LivePage should be default settings tab");
-                    Check(((CheckBox)view.FindName("LiveScreen")).IsChecked == true, "LiveScreen should default to true");
+                    Check(((CheckBox)view.FindName("LiveScreen")).IsChecked == false, "LiveScreen should default to false");
                     Check(((CheckBox)view.FindName("SpeakReplies")).IsChecked == false, "SpeakReplies should default to false (text-only replies)");
                     Check(((CheckBox)view.FindName("GuideMode")).IsChecked == false, "GuideMode should default to false");
                     Check(view.FindName("VoiceSensitivity") is ComboBox, "voiceprint sensitivity control missing");
                     var pace = view.FindName("ActionSpeed") as ComboBox;
                     Check(pace != null && pace.Items.Count == 3, "missing three action speeds");
                     Check(view.FindName("CopyFastToLive") is Button, "live key reuse button missing");
+                    Check(view.FindName("QwenQuickStart") is Button && view.FindName("CheckQuickConnection") is Button &&
+                        view.FindName("LiveBudget") is TextBox && view.FindName("LiveMaxMinutes") is TextBox, "live onboarding and budget controls missing");
                     Check(view.FindName("HistoryList") is ListBox && view.FindName("ClearHistory") is Button,
                         "Run history workbench controls are missing");
                     Check(view.FindName("CoordSpace") is ComboBox && view.FindName("GroundingCoordSpace") is ComboBox,
@@ -321,18 +325,38 @@ namespace KoePilot.Windows
                 demo.Save(f);
                 Check(Preferences.Read(f).Key == "" && Preferences.Read(f).DirectorKey == "", "Keys not cleared");
 
-                // Legacy SchemaVersion < 2 upgrades LiveScreen to true once while allowing explicit false on SchemaVersion == 2
+                // Legacy settings preserve the sharing choice and discard host-only consent.
                 var legacy = new Preferences {
                     Url = "https://example.org/v1", Model = "m", Key = "k",
                     LiveUrl = "https://dashscope.aliyuncs.com", LiveModel = "qwen3-omni", LiveKey = "lk",
-                    LiveScreen = false, SchemaVersion = 0
+                    LiveScreen = false, SchemaVersion = 0, LiveConsentHost = "https://dashscope.aliyuncs.com"
                 };
                 legacy.Save(f);
                 var migrated = Preferences.Read(f);
-                Check(migrated.SchemaVersion == 2 && migrated.LiveScreen, "legacy LiveScreen auto-upgraded to true");
+                Check(migrated.SchemaVersion == 3 && !migrated.LiveScreen && migrated.LiveConsentHost == "" && migrated.LiveConsentScope == "",
+                    "legacy migration must not enable screen sharing or reuse host-only consent");
                 migrated.LiveScreen = false;
                 migrated.Save(f);
-                Check(!Preferences.Read(f).LiveScreen, "explicit SchemaVersion=2 LiveScreen=false preserved");
+                Check(!Preferences.Read(f).LiveScreen, "explicit LiveScreen=false preserved");
+                Check(!new Preferences().LiveScreen, "fresh profile defaults to audio only");
+                var endpoint = RealtimeProtocol.WebSocketEndpoint(migrated.LiveUrl, migrated.LiveModel);
+                string originalConsent = migrated.ConsentScopeFor(endpoint, true);
+                var changed = migrated.Clone();
+                changed.LiveScreen = true;
+                Check(changed.ConsentScopeFor(endpoint, true) != originalConsent && !changed.SameLiveConsentConfiguration(migrated),
+                    "switching on screen sharing requires new consent");
+                changed = migrated.Clone();
+                changed.LiveModel = "another-model";
+                Check(changed.ConsentScopeFor(endpoint, true) != originalConsent && !changed.SameLiveConsentConfiguration(migrated),
+                    "model changes require new consent");
+                changed = migrated.Clone();
+                changed.LiveKey = "test-another-key";
+                Check(!changed.SameLiveConsentConfiguration(migrated) && !originalConsent.Contains(migrated.LiveKey + "\n"),
+                    "credential changes require consent without including keys in its scope");
+                migrated.LiveConsentScope = originalConsent;
+                migrated.Save(f);
+                Check(Preferences.Read(f).LiveConsentScope == originalConsent, "consent scope DPAPI roundtrip");
+                Check(migrated.CreateProfile(true).LiveConsentScope == "", "copied profiles must not inherit consent");
                 Check(!new Preferences().SpeakReplies && !migrated.SpeakReplies, "SpeakReplies defaults to false");
                 migrated.SpeakReplies = true;
                 Check(!new Preferences().GuideMode, "GuideMode defaults to false");
@@ -368,7 +392,7 @@ namespace KoePilot.Windows
             }
             finally { if (File.Exists(f)) File.Delete(f); }
 
-            new Preferences().Validate(); // blank default Preferences (LiveScreen=true) must validate cleanly
+            new Preferences().Validate(); // blank default Preferences must validate cleanly
             Reject(() => new Preferences { CostDailyLimit = 5 }.Validate(), "daily budget without token prices");
             Reject(() => new Preferences { CostInputPerMillion = -1 }.Validate(), "negative token price");
             Reject(() => new Preferences { CostTotalLimit = Double.NaN }.Validate(), "NaN budget");

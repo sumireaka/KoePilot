@@ -109,7 +109,7 @@ try {
         $zip = Join-Path $dist 'KoePilot-Windows-x64.zip'
         $licenses = @('..\LICENSE','..\NOTICE','..\LICENSE-MIT','..\LICENSE-APACHE') | Where-Object { Test-Path -LiteralPath $_ }
         if ($licenses.Count -eq 0) { throw 'Missing root LICENSE file.' }
-        $payload = @($exe,$core,'README.md','SayHand-LICENSE.txt','install.ps1','uninstall.ps1') + $licenses
+        $payload = @($exe,$core,'README.md','SayHand-LICENSE.txt','install.ps1','uninstall.ps1','measure-live.ps1','..\docs\LIVE-ACCEPTANCE.md') + $licenses
         $payload += @('Speaker-NOTICES.txt',(Join-Path $bin 'camp-zh.onnx'))
         $payload += $speakerRuntime | ForEach-Object { Join-Path $bin $_ }
         $payload += $dependencies.Values | ForEach-Object { Join-Path $bin $_ }

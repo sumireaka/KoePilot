@@ -45,6 +45,7 @@ namespace KoePilot.Windows
         readonly SentenceAudio audio;
         readonly LocalPCMOnsetTracker onset = new LocalPCMOnsetTracker();
         readonly AudioInputGuardPolicy typingGuard = new AudioInputGuardPolicy();
+        internal LiveTelemetry Telemetry { get; set; }
         internal event Action PendingSpeech;
         int lastBridgeOnset;
         bool started;
@@ -126,6 +127,7 @@ namespace KoePilot.Windows
                     == AudioSuppressionReason.None && PendingSpeech != null) PendingSpeech();
             if(audio!=null) audio.Append(bytes);
             await wire.SendBinaryAsync(bytes, life.Token);
+            if (Telemetry != null) Telemetry.AsrPcmSent(bytes.Length);
         }
 
         // WebSocket frames may be fragmented. IRealtimeSocket assembles complete

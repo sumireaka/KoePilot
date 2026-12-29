@@ -36,7 +36,9 @@ namespace KoePilot.Windows
         System.Drawing.Point? activeAvoidPoint;
         readonly DispatcherTimer callTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly DispatcherTimer mediaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
-        readonly DispatcherTimer liveFrameTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        readonly DispatcherTimer liveFrameTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(LiveFramePacing.PollMs) };
+        LiveFramePacing liveFramePacing;
+        Stopwatch liveFrameClock;
         readonly AudioGuard audioGuard;
         readonly WorkingMemory workingMemory = new WorkingMemory();
         readonly LongTermMemoryStore longTermMemory;
@@ -80,6 +82,8 @@ namespace KoePilot.Windows
         ILiveSession live;
         CancellationTokenSource liveCts;
         DateTime callStarted, duckStartedUtc;
+        LiveTelemetry liveTelemetry;
+        string lastLiveSummary = "尚无实时通话诊断记录。";
         DesktopFrame frame;
         readonly List<DesktopFrame> screenHistory = new List<DesktopFrame>();
         IntPtr lastExternalWindow;
@@ -109,10 +113,11 @@ namespace KoePilot.Windows
         }
         bool launcherOpen, userMovedCapsule, bubbleIsError;
         bool externalMediaActive, speakerListenActive, micSilent, speakerEscape;
+        string micHealth = "";
         bool systemEventsHooked;
         CancellationTokenSource speakerListenCts;
         ManualResetEvent speakerStopSignal;
-        int step, voiceEpoch, lastLiveFrameTick, mediaSampleBusy, liveFrameBusy, lastSpeakerRejectTick;
+        int step, voiceEpoch, mediaSampleBusy, lastSpeakerRejectTick;
         long speechStartedMs;
         Guid currentJobId;
 
@@ -245,6 +250,8 @@ namespace KoePilot.Windows
             Btn("CopyFastToGrounding").Click += delegate { CopyFastToGrounding(); };
             Btn("CopyFastToVoice").Click += delegate { CopyFastToVoice(); };
             Btn("CopyFastToLive").Click += delegate { CopyFastToLiveKey(); };
+            Btn("QwenQuickStart").Click += delegate { ApplyQwenQuickStart(); };
+            Btn("CheckQuickConnection").Click += delegate { CheckQuickConnectionAsync(); };
             Btn("NewProfile").Click += delegate { CreateNewProfile(false); };
             Btn("CopyProfile").Click += delegate { CreateNewProfile(true); };
             Btn("DeleteProfile").Click += delegate { DeleteCurrentProfile(); };
@@ -1047,10 +1054,15 @@ namespace KoePilot.Windows
                 banner = (String.IsNullOrWhiteSpace(prefs.VoiceUrl) ? "本机转写" : "已配置的服务转写") +
                     " · 最多 8 秒" + (speakerEscape ? " · Esc 取消" : "");
             }
-            else if (LiveConnected && !live.Muted && micSilent)
+            else if (LiveConnected && !live.Muted &&
+                (micSilent || micHealth == "quiet" || micHealth == "device_ended" ||
+                 micHealth == "restart_capture" || micHealth == "restart_silence" || micHealth == "recovered"))
             {
                 bannerDotColor = Color.FromRgb(245, 183, 79);
-                banner = "麦克风没有信号 · 请检查硬件静音和输入设备";
+                banner = micHealth == "restart_capture" || micHealth == "restart_silence"
+                    ? "麦克风异常 · 正在尝试恢复输入"
+                    : micHealth == "recovered" ? "麦克风已重新连接 · 请重说未识别的话"
+                    : "麦克风没有信号 · 请检查硬件静音和输入设备";
             }
             else if (LiveActive && pttMode)
             {
@@ -1069,7 +1081,7 @@ namespace KoePilot.Windows
                 banner = prefs.LiveScreen ? "实时画面暂不可用 · 视觉任务可单独看屏" :
                     "实时看屏已关 · 在设置的「实时通话」中开启";
             }
-            if (!busy && !speakerListenActive && !micSilent && !String.IsNullOrEmpty(routeStatus)) banner = routeStatus;
+            if (!busy && !speakerListenActive && !micSilent && (micHealth == "" || micHealth == "flowing" || micHealth == "checking" || micHealth == "paused") && !String.IsNullOrEmpty(routeStatus)) banner = routeStatus;
             Label("BannerText").Text = banner;
             Get<Ellipse>("BannerDot").Fill = new SolidColorBrush(bannerDotColor);
             Visible("HudBanner", banner.Length > 0);
@@ -1116,7 +1128,8 @@ namespace KoePilot.Windows
             catch (ArgumentException ex) { ShowBubble(ex.Message, true); return; }
 
             string authority = endpoint.GetLeftPart(UriPartial.Authority);
-            if (!String.Equals(prefs.LiveConsentHost, authority, StringComparison.OrdinalIgnoreCase))
+            string consentScope = prefs.ConsentScopeFor(endpoint, useWs);
+            if (!String.Equals(prefs.LiveConsentScope, consentScope, StringComparison.Ordinal))
             {
                 string provider = prefs.LiveOpenAI ? "OpenAI Realtime (WebRTC)"
                     : useWs ? "百炼实时 (WebSocket)" : "百炼实时 (WebRTC)";
@@ -1130,7 +1143,8 @@ namespace KoePilot.Windows
                 if (!ConfirmDialog("KoePilot · 实时双向语音", prompt)) return;
                 try
                 {
-                    prefs.LiveConsentHost = authority;
+                    prefs.LiveConsentHost = "";
+                    prefs.LiveConsentScope = consentScope;
                     prefs.Save(settingsFile);
                 }
                 catch (Exception) { }
@@ -1179,6 +1193,13 @@ namespace KoePilot.Windows
             }
             if (ws != null) ws.VoicePrompt = () => live == ws && !closing ? voicePrompt : "";
             liveCts = cts;
+            liveTelemetry = new LiveTelemetry(timeline, prefs, prefs.LiveOpenAI ? "openai-webrtc" :
+                useWs ? (StreamingAsr.Enabled(prefs) ? "qwen-independent-asr" : "qwen-native-audio") : "qwen-webrtc");
+            if (ws != null) ws.Telemetry = liveTelemetry;
+            var rtc = session as LiveSession;
+            if (rtc != null) rtc.Telemetry = liveTelemetry;
+            if (liveTelemetry.Deadline != long.MaxValue && liveTelemetry.Deadline <= Int32.MaxValue)
+                cts.CancelAfter((int)liveTelemetry.Deadline);
             latestSpokenGoal = "";
             currentTurnTranscript = "";
             liveUserLine = "";
@@ -1186,10 +1207,12 @@ namespace KoePilot.Windows
             bubbleIsError = false;
             lastLiveFrame = speechFrame = null;
             liveFramePaused = false;
-            lastLiveFrameTick = unchecked(Environment.TickCount-1200);
+            liveFramePacing = new LiveFramePacing();
+            liveFrameClock = Stopwatch.StartNew();
             pttMode = false;
             pttSpeaking = false;
             micSilent = externalMediaActive = false;
+            micHealth = "";
             audioGuard.SetExternalDuck(false);
             callStarted = DateTime.UtcNow;
 
@@ -1217,6 +1240,7 @@ namespace KoePilot.Windows
             {
                 await session.StartAsync(cts.Token);
                 if (live != session || closing) return;
+                if (liveTelemetry != null) liveTelemetry.Mark("connected");
                 string prov = prefs.LiveOpenAI ? "OpenAI Realtime" : useWs ? "百炼实时 (WebSocket)" : "百炼实时 (WebRTC)";
                 timeline.Record("live.connected", prov, new Dictionary<string, string> {
                     { "liveScreen", prefs.LiveScreen.ToString() }, { "echo", live.FiltersPlayback ? "all" : "basic" },
@@ -1228,6 +1252,7 @@ namespace KoePilot.Windows
                 {
                     // Injected panel fixtures must never start a hardware capture.
                     if (CaptureLive == Desktop.CaptureScreenForLive) Desktop.StartLiveFrameSlot();
+                    if (liveFrameClock != null) liveFrameClock.Restart();
                     liveFrameTimer.Start();
                     var unused = PushInitialLiveFrameAsync(session, cts.Token);
                 }
@@ -1235,7 +1260,7 @@ namespace KoePilot.Windows
             }
             catch (OperationCanceledException)
             {
-                if (live == session) EndLive("", false);
+                if (live == session) EndLive(liveTelemetry != null && liveTelemetry.BudgetReached ? "已到实时通话限制，自动挂断。" : "", false);
             }
             catch (Exception ex)
             {
@@ -1253,7 +1278,8 @@ namespace KoePilot.Windows
             try
             {
                 await Task.Delay(350, token);
-                if (live == session && LiveConnected && !closing)
+                if (live == session && LiveConnected && !closing &&
+                    liveFramePacing != null && liveFramePacing.Captures == 0)
                     PushLiveFrameAsync("connect", true);
             }
             catch (OperationCanceledException) { }
@@ -1358,7 +1384,9 @@ namespace KoePilot.Windows
 
         void PauseLiveFrames(ILiveSession session)
         {
-            if (live != session || closing || liveFramePaused) return;
+            if (live != session || closing) return;
+            if (liveFramePacing != null) liveFramePacing.ClearPending();
+            if (liveFramePaused) return;
             ClearSpeechFrames();
             liveFramePaused = true;
             session.PauseScreen();
@@ -1372,13 +1400,16 @@ namespace KoePilot.Windows
             if (session == null || cts == null || !session.Connected || !prefs.LiveScreen || closing) return;
             // OpenAI accepts individual conversation images, not a video track.
             bool inline = prefs.LiveOpenAI;
-            if (inline && reason!="speech" && reason!="ptt" && reason!="result") return;
-            if (!session.ScreenSharingActive) return;
-            int now = Environment.TickCount;
-            if (!force && unchecked(now - lastLiveFrameTick) < 500) return;
-            if (force && unchecked(now - lastLiveFrameTick) < 420) return;
-            if (Interlocked.CompareExchange(ref liveFrameBusy, 1, 0) != 0) return;
-            lastLiveFrameTick = now;
+            var pacing = liveFramePacing;
+            if (!session.ScreenSharingActive || pacing == null || liveFrameClock == null) return;
+            string chosen;
+            bool chosenForce;
+            if (!pacing.TryBegin(liveFrameClock.ElapsedMilliseconds, reason, force, inline,
+                session is RealtimeSocketSession, out chosen, out chosenForce)) return;
+            reason = chosen;
+            force = chosenForce;
+            bool urgent = reason != "poll";
+            bool? duplicate = null;
 
             IntPtr extHint = lastExternalWindow;
             var token = cts.Token;
@@ -1386,7 +1417,11 @@ namespace KoePilot.Windows
             try
             {
                 // WebView2 frame submission, unlike capture, must run on its UI dispatcher.
-                var snap = await Task.Run(() => CaptureLive(960, token, extHint),token);
+                // Never queue encoded images. An urgent request captures again rather
+                // than consuming the possibly older GDI background slot.
+                var capture = CaptureLive;
+                var snap = await Task.Run(() => urgent && capture == Desktop.CaptureScreenForLive
+                    ? Desktop.CaptureScreenForLiveFresh(960, token, extHint) : capture(960, token, extHint),token);
                 if (live != session || token.IsCancellationRequested || !session.ScreenSharingActive) return;
                 if (snap == null || snap.Jpeg == null || snap.Jpeg.Length < 4)
                 {
@@ -1398,14 +1433,18 @@ namespace KoePilot.Windows
                     PauseLiveFrames(session);
                     return;
                 }
+                // If a newer event arrived during capture, only capture that
+                // event next. Privacy checks above still run even on supersession.
+                if (pacing.Superseded) return;
                 if (lastLiveFrame != null && !Desktop.SameSurface(lastLiveFrame,snap)) ClearSpeechFrames();
                 // Reuse the live preview after the normal privacy checks. This
                 // never opens another capture source or increases upload rate.
                 var at = VoiceOnsetSceneTimeline.NowNs();
                 voiceTimeline.RecordSample(snap.ProcessId,snap.CapturedForeground,snap.ProcessName,at,
                     VoiceOnsetSceneTimeline.Luma(snap.Samples),() => snap.Jpeg);
-                if (!force && Desktop.SameSurface(lastLiveFrame,snap) &&
-                    Desktop.Similar(lastLiveFrame.Samples,snap.Samples,null)) return;
+                duplicate = Desktop.SameSurface(lastLiveFrame,snap) &&
+                    Desktop.Similar(lastLiveFrame.Samples,snap.Samples,null);
+                if (!force && duplicate.Value) return;
                 int size = snap.Jpeg.Length;
                 if (inline) await session.ShareScreenAsync(snap.Jpeg,"",false,token);
                 else await session.SendLiveFrameAsync(snap.Jpeg,token);
@@ -1426,18 +1465,28 @@ namespace KoePilot.Windows
                 PauseLiveFrames(session);
                 timeline.Record("live.frame.error",ex.GetType().Name);
             }
-            finally { Interlocked.Exchange(ref liveFrameBusy, 0); }
+            finally { pacing.Complete(duplicate); }
         }
 
         void UpdateElapsed()
         {
             if (!LiveActive) return;
-            var span = DateTime.UtcNow - callStarted;
+            if (liveTelemetry != null && liveTelemetry.BudgetReached)
+            {
+                EndLive("已到实时通话限制，自动挂断。", false);
+                return;
+            }
+            if (liveTelemetry != null) Label("Elapsed").ToolTip = liveTelemetry.Summary();
+            var span = liveTelemetry == null ? DateTime.UtcNow - callStarted : TimeSpan.FromMilliseconds(liveTelemetry.ElapsedMs);
             if (span < TimeSpan.Zero) span = TimeSpan.Zero;
             Label("Elapsed").Text = String.Format("{0:00}:{1:00}", (int)span.TotalMinutes, span.Seconds);
-            if (micSilent != live.MicrophoneSilent)
+            var rtc = live as LiveSession;
+            var ws = live as RealtimeSocketSession;
+            string health = rtc != null ? rtc.AudioHealthState : ws != null ? ws.AudioHealthState : "";
+            if (micSilent != live.MicrophoneSilent || micHealth != health)
             {
                 micSilent = live.MicrophoneSilent;
+                micHealth = health;
                 RefreshHudUi();
             }
             FlushStagedLiveResults();
@@ -2012,6 +2061,7 @@ namespace KoePilot.Windows
             if (liveFrameTimer.IsEnabled && !live.ScreenSharingActive)
             {
                 liveFrameTimer.Stop();
+                if (liveFramePacing != null) liveFramePacing.ClearPending();
                 ClearSpeechFrames();
                 Desktop.StopLiveFrameSlot();
                 if (live is LiveSession && !prefs.LiveOpenAI) timeline.Record("live.video.track", "disabled");
@@ -2036,6 +2086,8 @@ namespace KoePilot.Windows
         {
             if (!View.Dispatcher.CheckAccess()) { View.Dispatcher.BeginInvoke((Action)delegate { OnLiveClosed(reason); }); return; }
             if (!LiveActive) return;
+            if (liveTelemetry != null && (liveTelemetry.BudgetReached || (liveTelemetry.Deadline != long.MaxValue && liveCts != null && liveCts.IsCancellationRequested)))
+            { EndLive("已到实时通话限制，自动挂断。", false); return; }
             EndLive(reason, !String.IsNullOrEmpty(reason), true);
         }
 
@@ -2247,6 +2299,14 @@ namespace KoePilot.Windows
             if (directWork!=null) directWork.Cancel();
             var session = live;
             var cts = liveCts;
+            if (liveTelemetry != null)
+            {
+                if (liveFramePacing != null)
+                    liveTelemetry.Mark("screen_pacing", "captures=" + liveFramePacing.Captures +
+                        ",similar=" + liveFramePacing.Repeated + ",coalesced=" + liveFramePacing.Coalesced);
+                lastLiveSummary = liveTelemetry.Finish();
+                liveTelemetry = null;
+            }
             live = null;
             liveCts = null;
             latestSpokenGoal = "";
@@ -2259,11 +2319,14 @@ namespace KoePilot.Windows
             pttMode = false;
             pttSpeaking = false;
             micSilent = externalMediaActive = false;
+            micHealth = "";
             audioGuard.SetExternalDuck(false);
             toolReceipts.Reset();
             callTimer.Stop();
             mediaTimer.Stop();
             liveFrameTimer.Stop();
+            liveFramePacing = null;
+            liveFrameClock = null;
             if (session != null)
             {
                 session.PhaseChanged -= OnLivePhase;
@@ -3595,7 +3658,12 @@ namespace KoePilot.Windows
                     resumeCheckpointContext = "";
                     execSw.Stop();
                     timeline.Record("action.dispatch", action.Kind, null, execSw.ElapsedMilliseconds);
-                    if (action.Kind != "wait") lastInputNs = VoiceOnsetSceneTimeline.NowNs();
+                    if (action.Kind != "wait")
+                    {
+                        lastInputNs = VoiceOnsetSceneTimeline.NowNs();
+                        if (liveFramePacing != null && liveFrameClock != null && LiveConnected && live.ScreenSharingActive)
+                            liveFramePacing.Pulse(liveFrameClock.ElapsedMilliseconds);
+                    }
                     brain.NotifyStepDispatched();
                     taskState.RecordDispatched(currentJobId, action, "已派发", step);
                 }
@@ -4059,6 +4127,7 @@ namespace KoePilot.Windows
                     "，" + (cost.TotalLimit > 0 ? "总上限 ¥" + cost.TotalLimit.ToString("0.00", System.Globalization.CultureInfo.CurrentCulture) : "总预算不限") + "。";
             if (!String.IsNullOrEmpty(cost.LastError)) costText += " 账本错误：" + cost.LastError;
             Label("CostSummary").Text = costText;
+            Label("LiveCostSummary").Text = lastLiveSummary;
         }
 
         void ApplyGlobalPreferences()
@@ -4195,6 +4264,67 @@ namespace KoePilot.Windows
             Secret("VoiceKey").Password = key;
             Box("VoiceModel").Focus();
             Box("VoiceModel").SelectAll();
+        }
+
+        void ApplyQwenQuickStart()
+        {
+            if (closing || stage != Stage.Settings) return;
+            try
+            {
+                var preset = QwenQuickStart.Create(Secret("LiveKey").Password, OwnerExists());
+                if ((Box("Url").Text.Length != 0 || Box("LiveUrl").Text.Length != 0) &&
+                    !ConfirmDialog("KoePilot · 百炼推荐方案", "将填入北京地域的视觉与实时服务、关闭快慢双脑和独立定位，保留其他方案；实时看屏关闭。不会自动保存或联网。继续吗？")) return;
+                loadingSettings = true;
+                try
+                {
+                    Get<RadioButton>("Qwen").IsChecked = true;
+                    Box("Url").Text = preset.Url; Box("Model").Text = preset.Model; Secret("Key").Password = preset.Key;
+                    Get<ComboBox>("CoordSpace").SelectedIndex = 0;
+                    Box("LiveUrl").Text = preset.LiveUrl; Box("LiveModel").Text = preset.LiveModel;
+                    Box("LiveVoice").Text = ""; Secret("LiveKey").Password = preset.LiveKey;
+                    Get<CheckBox>("IndependentAsr").IsChecked = preset.IndependentAsr;
+                    Get<CheckBox>("SpeakReplies").IsChecked = true;
+                    Get<CheckBox>("LiveScreen").IsChecked = false;
+                    Get<CheckBox>("DualEnabled").IsChecked = false;
+                    Box("DirectorUrl").Text = ""; Box("DirectorModel").Text = ""; Secret("DirectorKey").Clear();
+                    Box("GroundingUrl").Text = ""; Box("GroundingModel").Text = ""; Secret("GroundingKey").Clear();
+                    double currentMax;
+                    if (Double.TryParse(Box("LiveMaxMinutes").Text, out currentMax) && currentMax == 0)
+                        Box("LiveMaxMinutes").Text = FormatMoneyInput(preset.LiveMaxMinutes);
+                    UpdateAsrOption(); UpdateFastModelSummary();
+                    Label("QuickStatus").Text = "已填入推荐配置，尚未保存。可先检查视觉模型列表，再点保存。实时通话需要单独主动接通。";
+                }
+                finally { loadingSettings = false; }
+            }
+            catch (ArgumentException ex) { Label("QuickStatus").Text = ex.Message; }
+        }
+
+        async void CheckQuickConnectionAsync()
+        {
+            if (closing || stage != Stage.Settings) return;
+            string endpoint = Box("Url").Text.Trim(), key = Secret("Key").Password.Trim(), model = Box("Model").Text.Trim();
+            if (endpoint.Length == 0 || model.Length == 0 || key.Length == 0)
+            { Label("QuickStatus").Text = "请先填好视觉服务地址、模型和 Key。"; return; }
+            Btn("CheckQuickConnection").IsEnabled = false;
+            Label("QuickStatus").Text = "正在查询模型列表（不调用推理）...";
+            try
+            {
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+                {
+                    var ids = await Vision.FetchModelsAsync(endpoint, key, cts.Token);
+                    if (closing || stage != Stage.Settings || endpoint != Box("Url").Text.Trim() ||
+                        key != Secret("Key").Password.Trim() || model != Box("Model").Text.Trim()) return;
+                    Label("QuickStatus").Text = ids.Contains(model) ?
+                        "视觉服务已返回所选模型；实时通话、图像理解与麦克风还需实际试用。" :
+                        "成功连接模型列表，但未列出这个模型；检查地域或模型权限，不能确认可用。";
+                }
+            }
+            catch (Exception)
+            {
+                if (!closing && stage == Stage.Settings)
+                    Label("QuickStatus").Text = "模型列表查询未成功，请检查地域、Key 和网络。没有启动通话或发送截图。";
+            }
+            finally { if (!closing) Btn("CheckQuickConnection").IsEnabled = true; }
         }
 
         void CopyFastToLiveKey()
@@ -4336,6 +4466,10 @@ namespace KoePilot.Windows
                 Box("CostOutputRate").Text = FormatMoneyInput(prefs.CostOutputPerMillion);
                 Box("CostDailyLimit").Text = FormatMoneyInput(prefs.CostDailyLimit);
                 Box("CostTotalLimit").Text = FormatMoneyInput(prefs.CostTotalLimit);
+                Box("LiveCostRate").Text = FormatMoneyInput(prefs.LiveEstimatedPerMinute);
+                Box("LiveBudget").Text = FormatMoneyInput(prefs.LiveBudgetPerSession);
+                Box("LiveMaxMinutes").Text = FormatMoneyInput(prefs.LiveMaxMinutes);
+                Label("QuickStatus").Text = "";
                 RefreshMemoryUi();
 
                 Visible("SettingsError", false);
@@ -4366,12 +4500,16 @@ namespace KoePilot.Windows
         {
             string customInstructions = Box("CustomInstructions").Text.Trim();
             double costInput = 0, costOutput = 0, costDaily = 0, costTotal = 0;
+            double liveRate = 0, liveBudget = 0, liveMaxMinutes = 0;
             try
             {
                 costInput = ParseMoneyInput(Box("CostInputRate").Text, "输入单价");
                 costOutput = ParseMoneyInput(Box("CostOutputRate").Text, "输出单价");
                 costDaily = ParseMoneyInput(Box("CostDailyLimit").Text, "每日预算");
                 costTotal = ParseMoneyInput(Box("CostTotalLimit").Text, "总预算");
+                liveRate = ParseMoneyInput(Box("LiveCostRate").Text, "实时综合每分钟估算单价");
+                liveBudget = ParseMoneyInput(Box("LiveBudget").Text, "实时单次估算预算");
+                liveMaxMinutes = ParseMoneyInput(Box("LiveMaxMinutes").Text, "最长通话分钟数");
             }
             catch (ArgumentException ex)
             {
@@ -4412,9 +4550,12 @@ namespace KoePilot.Windows
                 CostOutputPerMillion = costOutput,
                 CostDailyLimit = costDaily,
                 CostTotalLimit = costTotal,
+                LiveEstimatedPerMinute = liveRate,
+                LiveBudgetPerSession = liveBudget,
+                LiveMaxMinutes = liveMaxMinutes,
                 SecondLookEnabled = prefs.SecondLookEnabled,
-                SchemaVersion = 2,
-                LiveConsentHost = prefs.LiveConsentHost,
+                SchemaVersion = 3,
+                LiveConsentScope = prefs.LiveConsentScope,
                 OtherProfiles = prefs.OtherProfiles == null ? new List<ModelProfile>() : new List<ModelProfile>(prefs.OtherProfiles)
             };
             bool cloud = Get<CheckBox>("Cloud").IsChecked == true;
@@ -4427,6 +4568,7 @@ namespace KoePilot.Windows
             try
             {
                 if (cloud && draft.VoiceUrl.Length == 0) throw new ArgumentException("请填写语音服务地址。");
+                if (!draft.SameLiveConsentConfiguration(prefs)) draft.LiveConsentScope = "";
                 draft.OtherProfiles.RemoveAll(p => String.Equals(p.Name, draft.EffectiveProfileName(), StringComparison.OrdinalIgnoreCase));
                 draft.Save(settingsFile);
                 prefs = draft;

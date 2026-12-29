@@ -6,13 +6,18 @@
 (() => {
   const host = window.chrome.webview;
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  let peer, echoPeer, control, mic, micSource, localTrack, micGate, context, canvas, video, sender;
+  let peer, echoPeer, control, mic, micSource, localTrack, micGate, context, canvas, video, sender, audioSender;
+  let audioHealth, healthTimer, recoveryTimer, healthBusy = false, recovering = false, listening = false, healthEpoch = 0;
+  let sampleBlocks = 0, signalBlocks = 0, voiceBlocks = 0, pcmPosted = 0, speakingInput = false;
   let speak = false, clearPending = () => {};
   let pcmMode = false, loopbackMode = false, outputMuted = false, pcmNode, pcmGain, playCtx, playCursor = 0, playSources = [];
   let guarded = false, muted = false, stopped = false, pendingFrame = 0, answerTimer, disconnectTimer;
   const output = new Audio();
   const emit = (kind, value = "") => {
-    if (!stopped) host.postMessage({kind, value: String(value)});
+    if (stopped) return;
+    if (kind === "speech") speakingInput = true;
+    if (kind === "speech-end") speakingInput = false;
+    host.postMessage({kind, value: String(value)});
   };
 
   function stopPlayback() {
@@ -27,6 +32,8 @@
     if (micGate) micGate.reset();
     clearTimeout(answerTimer);
     clearTimeout(disconnectTimer);
+    clearTimeout(recoveryTimer);
+    clearInterval(healthTimer);
     stopPlayback();
     if (pcmNode) { try { pcmNode.disconnect(); } catch {} }
     if (pcmGain) { try { pcmGain.disconnect(); } catch {} }
@@ -50,7 +57,7 @@
 
   // Only post-AEC microphone samples enter here. The host supplies a playback
   // flag from render-session meters, never a second audio track or a recording.
-  function createMicGate(rate, block, send) {
+  function createMicGate(rate, block, send, observe) {
     const ms = 1000 * block / rate;
     // Hold the first blocks across one render-meter poll, so a newly started
     // player cannot win the race to the local speech detector.
@@ -84,6 +91,7 @@
         sum += value * value;
         peak = Math.max(peak, Math.abs(value));
       }
+      if (observe) observe(peak);
       // Monitor the real mic before gating. Digital silence is not the same
       // as a quiet room or a user who simply hasn't spoken yet.
       silentMs = peak < 0.00005 ? silentMs + ms : 0;
@@ -101,7 +109,7 @@
         quiet = rms < Math.max(0.003, floor * 1.5, Math.min(0.012, reference * 0.15)) ? quiet + ms : 0;
         history.push(input.slice());
         const out = history.shift();
-        if (quiet >= Math.max(235, ms * (history.length + 1))) reset(protect);
+        if (quiet >= Math.max(235, ms * (history.length + 1))) { send("speech-end"); reset(protect); }
         return out;
       }
       if (!protect && (protectedLast || duck)) reset();
@@ -168,6 +176,156 @@
     return {process, reset:clear, duckReady};
   }
 
+  // Health counters, not recordings. Quiet/DTX is normal; only a stopped
+  // sample clock, sustained digital zero or a stuck sender after real input
+  // is actionable. A session has one local capture restart, never a retry of
+  // a model request or a re-send of previously buffered speech.
+  function createAudioHealth() {
+    let last = null, sampleAt = 0, signalAt = 0, transportAt = 0, voiceAt = 0;
+    let retry = false;
+    function reset() { last = null; }
+    function check(now, c) {
+      if (!c.active) { reset(); return "paused"; }
+      if (last === null) {
+        last = c; sampleAt = signalAt = transportAt = voiceAt = now;
+        return "checking";
+      }
+      if (c.samples > last.samples) sampleAt = now;
+      if (c.signal > last.signal) signalAt = now;
+      if (c.voice > last.voice) voiceAt = now;
+      // RTP stats may be absent or reset. Do not treat absence as a stall.
+      if (c.transport === null || last.transport === null || c.transport !== last.transport)
+        transportAt = now;
+      last = c;
+      const captureLost = c.ended || now - sampleAt >= 3500;
+      const digitalZero = !captureLost && now - signalAt >= 6500;
+      if (captureLost || digitalZero) {
+        if (captureLost && c.speaking) return "capture_failed";
+        if (!retry && !c.speaking) {
+          retry = true; reset();
+          return captureLost ? "restart_capture" : "restart_silence";
+        }
+        return captureLost ? "capture_failed" : "quiet";
+      }
+      // Opus can suppress quiet audio. A counter that stopped only matters
+      // once non-silent blocks have passed the mic gate since its last change.
+      if (c.transport !== null && voiceAt > transportAt && now - transportAt >= 6000)
+        return "transport_stall";
+      return "flowing";
+    }
+    return {check, reset};
+  }
+
+  function observeMic(peak) {
+    ++sampleBlocks;
+    if (peak > 0) ++signalBlocks;
+  }
+  function observePassed(input) {
+    if (input && speakingInput) ++voiceBlocks;
+    return input;
+  }
+  function healthActive() {
+    return !stopped && !loopbackMode && !muted && !listening &&
+      (pcmMode || control?.readyState === "open");
+  }
+  function bindMic(track) {
+    // Health polling handles a lost device even while muted. Never reopen it
+    // until the user's live microphone is enabled again.
+    track.onended = () => {
+      if (track !== localTrack || stopped) return;
+      if (healthActive() && speakingInput) return fail("mic-stalled");
+      reportHealth("device_ended");
+    };
+  }
+  let healthState = "";
+  function reportHealth(state) {
+    if (healthState !== state) { healthState = state; emit("audio-health", state); }
+  }
+  async function recoverMic(reason) {
+    if (recovering || !healthActive()) return;
+    recovering = true;
+    const epoch = healthEpoch;
+    reportHealth(reason);
+    if (localTrack) localTrack.enabled = false;
+    if (micGate) micGate.reset();
+    speakingInput = false;
+    clearPending();
+    let expired = false;
+    const timeout = new Promise((_, reject) => {
+      recoveryTimer = setTimeout(() => { expired = true; reject(new Error("Mic recovery timeout")); }, 7000);
+    });
+    let replacement;
+    try {
+      // The same sandbox, device selection and AEC/playback guard apply.
+      // Keep the graph/destination track; do not renegotiate the call.
+      const opening = openMicStream(pcmMode ? 16000 : undefined);
+      opening.then(stream => { if (expired) stream.getTracks().forEach(t => t.stop()); }, () => {});
+      replacement = await Promise.race([opening, timeout]);
+      if (!healthActive() || epoch !== healthEpoch) return;
+      if (context.state === "suspended") await Promise.race([context.resume(), timeout]);
+      if (!healthActive() || epoch !== healthEpoch) return;
+      const next = replacement.getAudioTracks()[0];
+      const source = context.createMediaStreamSource(replacement);
+      source.connect(pcmNode);
+      if (micSource) micSource.disconnect();
+      if (mic) mic.getTracks().forEach(t => { t.onended = null; t.stop(); });
+      mic = replacement;
+      replacement = null;
+      micSource = source;
+      localTrack = next;
+      bindMic(next);
+      localTrack.enabled = true;
+      audioHealth.reset();
+      reportHealth("recovered");
+    } catch {
+      if (healthActive() && epoch === healthEpoch) fail("mic-recovery");
+    } finally {
+      clearTimeout(recoveryTimer);
+      if (replacement) replacement.getTracks().forEach(t => t.stop());
+      // A mute/listen change while getUserMedia was pending must not reopen input.
+      if (!stopped && localTrack) localTrack.enabled = !muted && (pcmMode || control?.readyState === "open");
+      recovering = false;
+      audioHealth.reset();
+    }
+  }
+  function startAudioHealth() {
+    if (loopbackMode || healthTimer) return;
+    audioHealth = createAudioHealth();
+    healthTimer = setInterval(async () => {
+      if (healthBusy || recovering || stopped) return;
+      const active = healthActive();
+      if (!active) {
+        audioHealth.reset();
+        reportHealth("paused");
+        return;
+      }
+      healthBusy = true;
+      const epoch = healthEpoch;
+      try {
+        let transport = pcmMode ? pcmPosted : null;
+        if (!pcmMode && audioSender && peer?.connectionState === "connected") {
+          // Counters describe local egress, not the provider's receipt.
+          try {
+            const stats = await Promise.race([audioSender.getStats(), wait(750).then(() => null)]);
+            if (stats) for (const row of stats.values())
+              if (row.type === "outbound-rtp" && (row.kind || row.mediaType) === "audio" &&
+                  Number.isFinite(row.packetsSent)) transport = (transport ?? 0) + row.packetsSent;
+          } catch { /* stats missing is unknown, not zero */ }
+        }
+        if (!healthActive() || epoch !== healthEpoch) { audioHealth.reset(); return; }
+        const state = audioHealth.check(performance.now(), {active:true, samples:sampleBlocks,
+          signal:signalBlocks, voice:voiceBlocks, transport, speaking:speakingInput,
+          ended:localTrack?.readyState === "ended"});
+        if (state.startsWith("restart_")) await recoverMic(state);
+        else {
+          reportHealth(state);
+          if (state === "capture_failed") fail("mic-stalled");
+          else if (state === "transport_stall") fail("audio-transport");
+        }
+      } finally { healthBusy = false; }
+    }, 1000);
+  }
+
   async function openAudioGraph(preferRate) {
     if (preferRate) {
       try { context = new AudioContext({sampleRate:preferRate}); }
@@ -180,14 +338,14 @@
       micSource.start();
     } else micSource = context.createMediaStreamSource(mic);
     const size = context.sampleRate <= 24000 ? 512 : 1024;
-    micGate = createMicGate(context.sampleRate, size, emit);
+    micGate = createMicGate(context.sampleRate, size, emit, observeMic);
     pcmNode = context.createScriptProcessor(size, 1, 1);
     await context.resume();
   }
 
   function microphoneBlock(ev) {
-    if (stopped || muted || (!loopbackMode && !localTrack?.enabled)) return null;
-    return micGate.process(ev.inputBuffer.getChannelData(0), guarded);
+    if (stopped || muted || recovering || (!loopbackMode && !localTrack?.enabled)) return null;
+    return observePassed(micGate.process(ev.inputBuffer.getChannelData(0), guarded));
   }
 
   async function gather(pc) {
@@ -274,6 +432,7 @@
     } catch {
       // Keep the original mic constraints and let the host gate playback.
     }
+    if (stopped) { stream.getTracks().forEach(t => t.stop()); throw new Error("Session ended"); }
     emit("isolation",track.getSettings().echoCancellation === "all" ? "all" : "basic");
     return stream;
   }
@@ -308,7 +467,7 @@
         mic = stream;
         localTrack = mic.getAudioTracks()[0];
         localTrack.enabled = false;
-        localTrack.onended = () => fail("mic");
+        bindMic(localTrack);
       }
       await openAudioGraph();
       if (stopped) return;
@@ -325,6 +484,7 @@
       const filtered = destination.stream;
       audio = peer.addTransceiver(filtered.getAudioTracks()[0], {direction:"sendrecv", streams:[filtered]});
     } catch { return fail("mic"); }
+    audioSender = audio.sender;
     prefer(audio, "audio", "audio/opus");
 
     if (config.video) {
@@ -349,6 +509,7 @@
       clearTimeout(answerTimer);
       if (localTrack) localTrack.enabled = !muted;
       emit("open");
+      startAudioHealth();
     };
     await peer.setLocalDescription(await peer.createOffer());
     const offer = await gather(peer);
@@ -428,7 +589,7 @@
         mic = stream;
         localTrack = mic.getAudioTracks()[0];
         localTrack.enabled = !muted;
-        localTrack.onended = () => fail("mic");
+        bindMic(localTrack);
       }
       await openAudioGraph(targetRate);
       if (stopped) return;
@@ -482,12 +643,14 @@
           pending = [];
           pendingLen = 0;
           emit("pcm", encodeBase64(new Uint8Array(merged.buffer)));
+          ++pcmPosted;
         }
       };
       micSource.connect(pcmNode);
       pcmNode.connect(pcmGain);
       pcmGain.connect(context.destination);
       emit("open");
+      startAudioHealth();
     } catch { return fail("mic"); }
   }
 
@@ -512,12 +675,14 @@
       const now = playCtx.currentTime;
       const when = Math.max(now + 0.015, playCursor);
       playCursor = when + buffer.duration;
+      const firstQueued = playSources.length === 0;
       playSources.push(src);
       src.onended = () => {
         const i = playSources.indexOf(src);
         if (i >= 0) playSources.splice(i, 1);
       };
       src.start(when);
+      if (firstQueued) emit("playback-queued", Math.round((when - now) * 1000));
     } catch { /* Ignore malformed audio chunk without leaking details. */ }
   }
 
@@ -538,22 +703,28 @@
         case "pcmOut": playPcm(data.data, data.rate); break;
         case "output":
           outputMuted = !!data.muted;
-          if (outputMuted) stopPlayback();
+          if (outputMuted) { stopPlayback(); emit("playback-cleared"); }
           break;
         case "duck-ready":
           if (micGate) micGate.duckReady();
           break;
         case "guard":
-          if (data.listening && micGate) { micGate.reset(); clearPending(); }
+          if (listening !== !!data.listening) ++healthEpoch;
+          listening = !!data.listening;
+          if (listening && micGate) { micGate.reset(); clearPending(); speakingInput = false; }
+          if (listening && audioHealth) audioHealth.reset();
           guarded = !!data.guarded;
           break;
         case "mute":
+          ++healthEpoch;
           muted = data.muted;
+          speakingInput = false;
+          if (audioHealth) audioHealth.reset();
           if (muted) {
             clearPending();
             if (micGate) micGate.reset();
           }
-          if (localTrack) localTrack.enabled = !muted && (pcmMode || control?.readyState === "open");
+          if (localTrack) localTrack.enabled = !recovering && !muted && (pcmMode || control?.readyState === "open");
           break;
         case "frame": await pushFrame(data); break;
         case "pauseVideo":

@@ -62,6 +62,8 @@ namespace KoePilot.Windows
         public bool SpeakReplies { get; set; }
         public bool FiltersPlayback { get; private set; }
         public bool MicrophoneSilent { get; private set; }
+        internal string AudioHealthState { get; private set; }
+        internal LiveTelemetry Telemetry { get; set; }
         public event Action<string> Offer;
         public event Action Opened;
         public event Action<string> Message;
@@ -223,7 +225,7 @@ namespace KoePilot.Windows
                 case "offer": if (Offer != null) Offer(value); break;
                 case "loopback": if (loopback) Answer(value); break;
                 case "decoded": if (loopback) LoopbackVideo = value; break;
-                case "isolation": if (!opened) FiltersPlayback = value == "all"; break;
+                case "isolation": FiltersPlayback = value == "all"; break;
                 case "open":
                     if (opened) break;
                     opened = true;
@@ -232,6 +234,18 @@ namespace KoePilot.Windows
                     break;
                 case "message": if (Message != null) Message(value); break;
                 case "mic-silent": MicrophoneSilent = value=="yes"; break;
+                case "audio-health":
+                    // Fixed categories only; no sample values, IDs or network addresses.
+                    switch (value)
+                    {
+                        case "checking": case "flowing": case "paused": case "quiet":
+                        case "device_ended": case "restart_capture": case "restart_silence":
+                        case "recovered": case "capture_failed": case "transport_stall":
+                            AudioHealthState = value;
+                            if (Telemetry != null && opened) Telemetry.Mark("audio_health", value);
+                            break;
+                    }
+                    break;
                 case "duck":
                     if (opened && DuckRequested != null && (value=="off" || !muted && guarded))
                     {
@@ -241,6 +255,9 @@ namespace KoePilot.Windows
                     }
                     break;
                 case "speech": if (!muted && opened && LocalSpeech != null) LocalSpeech(); break;
+                case "speech-end": if (!muted && opened && Telemetry != null) Telemetry.Mark("local_end"); break;
+                case "playback-queued": if (opened && Telemetry != null) Telemetry.Mark("playback_queued", value); break;
+                case "playback-cleared": if (opened && Telemetry != null) Telemetry.Mark("playback_cleared"); break;
                 case "pcm": if (!muted && opened && PcmInput != null) PcmInput(value); break;
                 case "frame":
                 case "frame-error":
@@ -251,6 +268,9 @@ namespace KoePilot.Windows
                     {
                         case "loopback-input": Fail("默认录音设备正在回录电脑声音，请在 Windows 声音设置里选择真实麦克风。"); break;
                         case "mic": Fail("无法使用麦克风，请检查 Windows 麦克风隐私权限和默认输入设备。"); break;
+                        case "mic-recovery": Fail("麦克风自动恢复未成功，请检查默认输入设备后重新通话。"); break;
+                        case "mic-stalled": Fail("麦克风采样已停止，为避免执行不完整指令，已结束通话。请检查输入设备。"); break;
+                        case "audio-transport": Fail("实时音频发送无进展，已结束通话，请检查网络后重新连接。"); break;
                         case "audio": Fail("实时语音无法播放，请检查默认输出设备。"); break;
                         case "ice": Fail("无法收集 WebRTC 网络候选地址，请检查网络设置。"); break;
                         case "answer": Fail("服务端未提供有效的 WebRTC 应答，请检查模型和协商地址。"); break;
