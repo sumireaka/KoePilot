@@ -119,6 +119,8 @@ namespace KoePilot.Windows
         // These three settings are global and stay with the installation when
         // the user switches model profiles.
         public double CostInputPerMillion, CostOutputPerMillion, CostDailyLimit, CostTotalLimit;
+        // Live call budget is an estimate separate from Chat Completions.
+        public double LiveEstimatedPerMinute, LiveBudgetPerSession, LiveMaxMinutes;
         public int SchemaVersion = 3;
         // Legacy host-only approvals do not authorize a new sharing scope.
         public string LiveConsentHost = "";
@@ -303,6 +305,11 @@ namespace KoePilot.Windows
             ValidateMoney(CostOutputPerMillion, "输出单价", 1000000);
             ValidateMoney(CostDailyLimit, "每日预算", 1000000000);
             ValidateMoney(CostTotalLimit, "总预算", 1000000000);
+            ValidateMoney(LiveEstimatedPerMinute, "实时综合每分钟估算单价", 1000000);
+            ValidateMoney(LiveBudgetPerSession, "实时单次估算预算", 1000000000);
+            ValidateMoney(LiveMaxMinutes, "实时最长通话分钟数", 1440);
+            if (LiveBudgetPerSession > 0 && LiveEstimatedPerMinute <= 0)
+                throw new ArgumentException("已设置实时估算预算，请填写综合每分钟估算单价，或只使用最长通话时间限制。");
             if ((CostDailyLimit > 0 || CostTotalLimit > 0) && CostInputPerMillion == 0 && CostOutputPerMillion == 0)
                 throw new ArgumentException("已设置费用预算，但输入和输出单价均为 0，无法计算费用。请填写单价（元/百万 tokens），或把预算设为 0 仅记录 tokens。");
         }

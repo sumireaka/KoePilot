@@ -10,15 +10,16 @@ const createMicGate = vm.runInNewContext("(" + source.slice(
 
 for (const [rate, size] of [[16000,512],[44100,1024],[48000,1024]]) {
   const ms = 1000*size/rate;
-  let lowered = false, speech = 0, hints = [], volume = [], acknowledge = true;
+  let lowered = false, speech = 0, speechEnds = 0, hints = [], volume = [], acknowledge = true;
   const gate = createMicGate(rate, size, (kind, value) => {
     if (kind === "duck") { lowered = value === "on"; volume.push(value); }
     if (kind === "duck" && lowered && acknowledge) gate.duckReady();
     if (kind === "speech") speech++;
+    if (kind === "speech-end") speechEnds++;
     if (kind === "mic-silent") hints.push(value);
   });
   const run = (a, protect) => gate.process(new Float32Array(size).fill(a), protect)[0];
-  const reset = () => { gate.reset(); speech=0; hints=[]; volume=[]; };
+  const reset = () => { gate.reset(); speech=0; speechEnds=0; hints=[]; volume=[]; };
   const forMs = (duration, step) => {
     for (let frame=0; frame*ms < duration; ++frame) step(frame*ms);
   };
@@ -54,6 +55,7 @@ for (const [rate, size] of [[16000,512],[44100,1024],[48000,1024]]) {
   forMs(840, () => run(0.0005, true));
   assert.deepEqual(volume, ["on","off"]);
   assert.equal(lowered, false);
+  assert.equal(speechEnds, 2, "exactly one local-end marker per completed utterance");
   reset();
 
   // A strong first vowel followed by much softer syllables must not be

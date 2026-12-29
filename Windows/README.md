@@ -172,6 +172,8 @@ KoePilot 先匹配当前进程和视频标题，再调用 [Windows 系统媒体�
 
 ## 模型设置
 
+首次配置可在「实时通话」填入北京地域百炼 Key，点「应用推荐方案」，将自动填入 qwen3.8-flash 视觉与 qwen3.8-omni-flash-realtime 实时模型。该按钮只填设置、不保存、不联网；「检查模型列表」只查询视觉模型列表，不测试推理、语音或截图。确认后主动保存并接通。已录入声纹时保留独立 ASR。实际可用性取决于地域和账号权限。参考 [视觉模型](https://help.aliyun.com/zh/model-studio/qwen3-8-flash) 与 [实时模型](https://help.aliyun.com/zh/model-studio/qwen3-8-omni-flash-realtime)。
+
 | 项目 | 填写方法 |
 | --- | --- |
 | 视觉模型（快脑） | 兼容 OpenAI Chat Completions 的多模态接口，支持 `/models` 模型列表拉取及多段 `content` 响应。填写包含版本的根路径（如 `https://your-provider.example/compatible-mode/v1`）或完整 `/chat/completions` 地址。 |
@@ -183,7 +185,7 @@ KoePilot 先匹配当前进程和视频标题，再调用 [Windows 系统媒体�
 
 更改服务地址或切换实时服务商时会清除对应的密钥输入，保存前请重新填写。实时共享默认关闭；已保存的看屏开关在升级后保留，但旧版仅按主机记忆的通话授权不再沿用。服务、模型、凭据、共享范围或独立转写设置变化后，连接前重新确认。所有网络调用都可能产生服务商费用。
 
-费用账本只覆盖 Chat Completions（快脑、高清定位、慢脑等）。输入/输出单价由用户按自己的服务商价格填写，默认 0 表示只记录 tokens、不估算也不限制预算；实时通话、实时看屏、语音转写和本地语音识别不在账本内，缓存命中 token 暂按普通输入 token 计价。流式调用依赖服务商在 `include_usage` 后返回 usage；不返回 usage 的调用不会被记账。
+原费用账本只覆盖 Chat Completions（快脑、高清定位、慢脑等）。实时通话另外提供本地时长/综合每分钟估算预算，达到设定限制自动挂断；其估算包含等待和静音，绝不是服务商的实际费用硬上限。通话后在「记忆与诊断」查看用量回报和估算；服务未返回的用量为未知。运行 `measure-live.ps1` 可对比两种语音模式的事件耗时，查看 [验收指南](../docs/LIVE-ACCEPTANCE.md)。输入/输出单价由用户按自己的服务商价格填写，默认 0 表示只记录 tokens、不估算也不限制预算；实时通话、实时看屏、语音转写和本地语音识别不在原 Chat Completions 账本内，缓存命中 token 暂按普通输入 token 计价。流式调用依赖服务商在 `include_usage` 后返回 usage；不返回 usage 的调用不会被记账。
 
 ## 核心能力与安全边界
 

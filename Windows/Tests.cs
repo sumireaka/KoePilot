@@ -51,6 +51,7 @@ namespace KoePilot.Windows
                 ChatStreamTests.Run();
                 LongHorizonTests.RunUnit();
                 CostLedgerTests.Run();
+                LiveTelemetryTests.Run();
                 Console.WriteLine("Vision: local HTTP + validation passed");
                 VoiceTests.Run();
                 Console.WriteLine("Voice: ASR configuration + WAV + cancellation passed");
@@ -214,6 +215,8 @@ namespace KoePilot.Windows
                     var pace = view.FindName("ActionSpeed") as ComboBox;
                     Check(pace != null && pace.Items.Count == 3, "missing three action speeds");
                     Check(view.FindName("CopyFastToLive") is Button, "live key reuse button missing");
+                    Check(view.FindName("QwenQuickStart") is Button && view.FindName("CheckQuickConnection") is Button &&
+                        view.FindName("LiveBudget") is TextBox && view.FindName("LiveMaxMinutes") is TextBox, "live onboarding and budget controls missing");
                     Check(view.FindName("HistoryList") is ListBox && view.FindName("ClearHistory") is Button,
                         "Run history workbench controls are missing");
                     Check(view.FindName("CoordSpace") is ComboBox && view.FindName("GroundingCoordSpace") is ComboBox,

@@ -374,13 +374,24 @@
                 <TextBlock Style="{StaticResource Caption}" Text="实时 API Key · 同地址可一键复用"/>
               </DockPanel>
               <PasswordBox x:Name="LiveKey" Style="{StaticResource Field}" AutomationProperties.Name="实时密钥" MaxLength="4096"/>
+              <Border Background="#EAF3FF" CornerRadius="8" Padding="10" Margin="0,8,0,0">
+                <StackPanel>
+                  <TextBlock Text="百炼北京地域 · 一键入门" FontWeight="SemiBold"/>
+                  <TextBlock Style="{StaticResource Note}" Text="上方只填一个百炼 Key，然后应用推荐方案。不会自动保存、通话或截图。" TextWrapping="Wrap"/>
+                  <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                    <Button x:Name="QwenQuickStart" Style="{StaticResource Bare}" Foreground="#165AC3" Content="应用推荐方案" Padding="4,0"/>
+                    <Button x:Name="CheckQuickConnection" Style="{StaticResource Bare}" Foreground="#165AC3" Content="检查模型列表" Padding="6,0"/>
+                  </StackPanel>
+                  <TextBlock x:Name="QuickStatus" Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+              </Border>
               <StackPanel x:Name="IndependentAsrOption" Margin="0,12,0,0">
                 <CheckBox x:Name="IndependentAsr" IsChecked="True" VerticalContentAlignment="Center"
                           ToolTip="qwen-audio-3.1-asr-flash-streaming">
                   <TextBlock Text="千问 3.1 独立语音识别（普通话及地方口音）" TextWrapping="Wrap"/>
                 </CheckBox>
                 <TextBlock Style="{StaticResource Note}" Margin="20,3,0,0"
-                           Text="沿用百炼实时密钥，音频单独计费。关闭后使用对话模型自带的识别。"/>
+                           Text="开启：独立转写，支持声纹，按服务商规则额外计费；关闭：原生音频直入实时模型。对比时保持其余设置相同。"/>
               </StackPanel>
               <DockPanel Margin="0,10,0,0" LastChildFill="False">
                 <TextBlock VerticalAlignment="Center" FontSize="13" Text="说完后等待"/>
@@ -389,7 +400,7 @@
                 <TextBlock VerticalAlignment="Center" FontSize="13" Text="再断句"/>
               </DockPanel>
               <CheckBox x:Name="LiveScreen" IsChecked="False" Margin="0,14,0,0" VerticalContentAlignment="Center">
-                <TextBlock Text="实时通话时自动看屏（推荐：支持边看边聊与实时操控）" TextWrapping="Wrap"/>
+                <TextBlock Text="实时通话时自动看屏（默认关闭，启用后需授权）" TextWrapping="Wrap"/>
               </CheckBox>
               <TextBlock Style="{StaticResource Note}" Text="说话与画面变化时自动发送低分辨率桌面帧，自动跳过密码框、终端和系统安全窗口，绝不开启摄像头。" Margin="20,4,0,0"/>
               <CheckBox x:Name="SpeakReplies" IsChecked="False" Margin="0,10,0,0" VerticalContentAlignment="Center">
@@ -575,8 +586,17 @@
                   </Grid>
                   <DockPanel Margin="0,8,0,0" LastChildFill="True">
                     <Button x:Name="ClearCosts" DockPanel.Dock="Right" Style="{StaticResource Bare}" Foreground="#B02A31" Content="清空账本" Height="24" FontSize="12" Padding="6,0"/>
-                    <TextBlock Style="{StaticResource Note}" Text="仅统计视觉快脑/高清定位/慢脑等 Chat Completions 调用；实时音频、实时看屏和转写不在内。单价为 0 时只记 tokens，不估算也不拦预算。" />
+                    <TextBlock Style="{StaticResource Note}" Text="上述账本仅统计视觉快脑/高清定位/慢脑等 Chat Completions 调用。单价为 0 时只记 tokens，不估算也不拦预算。" />
                   </DockPanel>
+                  <TextBlock Text="实时通话诊断与单次费用限制" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                  <TextBlock x:Name="LiveCostSummary" Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                  <TextBlock Style="{StaticResource Caption}" Text="实时综合估算单价 · 元/分钟（含音频、看屏和独立转写；0=未知）" TextWrapping="Wrap"/>
+                  <TextBox x:Name="LiveCostRate" Style="{StaticResource Field}" MaxLength="16"/>
+                  <TextBlock Style="{StaticResource Caption}" Text="本次通话估算预算 · 元（0=不限；需填写估算单价）" TextWrapping="Wrap"/>
+                  <TextBox x:Name="LiveBudget" Style="{StaticResource Field}" MaxLength="16"/>
+                  <TextBlock Style="{StaticResource Caption}" Text="最长通话 · 分钟（0=不限）"/>
+                  <TextBox x:Name="LiveMaxMinutes" Style="{StaticResource Field}" MaxLength="16"/>
+                  <TextBlock Style="{StaticResource Note}" Text="按本地通话总时长估算，包含等待和静音；达到限制自动挂断。实际计费依服务商账单，可能超过估算，不能视为硬性账单上限。" TextWrapping="Wrap"/>
                 </StackPanel>
               </Border>
               <StackPanel Orientation="Horizontal" Margin="0,12,0,0">

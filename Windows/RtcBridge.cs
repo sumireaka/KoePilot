@@ -62,6 +62,7 @@ namespace KoePilot.Windows
         public bool SpeakReplies { get; set; }
         public bool FiltersPlayback { get; private set; }
         public bool MicrophoneSilent { get; private set; }
+        internal LiveTelemetry Telemetry { get; set; }
         public event Action<string> Offer;
         public event Action Opened;
         public event Action<string> Message;
@@ -241,6 +242,9 @@ namespace KoePilot.Windows
                     }
                     break;
                 case "speech": if (!muted && opened && LocalSpeech != null) LocalSpeech(); break;
+                case "speech-end": if (!muted && opened && Telemetry != null) Telemetry.Mark("local_end"); break;
+                case "playback-queued": if (opened && Telemetry != null) Telemetry.Mark("playback_queued", value); break;
+                case "playback-cleared": if (opened && Telemetry != null) Telemetry.Mark("playback_cleared"); break;
                 case "pcm": if (!muted && opened && PcmInput != null) PcmInput(value); break;
                 case "frame":
                 case "frame-error":

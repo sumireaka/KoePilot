@@ -101,7 +101,7 @@
         quiet = rms < Math.max(0.003, floor * 1.5, Math.min(0.012, reference * 0.15)) ? quiet + ms : 0;
         history.push(input.slice());
         const out = history.shift();
-        if (quiet >= Math.max(235, ms * (history.length + 1))) reset(protect);
+        if (quiet >= Math.max(235, ms * (history.length + 1))) { send("speech-end"); reset(protect); }
         return out;
       }
       if (!protect && (protectedLast || duck)) reset();
@@ -512,12 +512,14 @@
       const now = playCtx.currentTime;
       const when = Math.max(now + 0.015, playCursor);
       playCursor = when + buffer.duration;
+      const firstQueued = playSources.length === 0;
       playSources.push(src);
       src.onended = () => {
         const i = playSources.indexOf(src);
         if (i >= 0) playSources.splice(i, 1);
       };
       src.start(when);
+      if (firstQueued) emit("playback-queued", Math.round((when - now) * 1000));
     } catch { /* Ignore malformed audio chunk without leaking details. */ }
   }
 
@@ -538,7 +540,7 @@
         case "pcmOut": playPcm(data.data, data.rate); break;
         case "output":
           outputMuted = !!data.muted;
-          if (outputMuted) stopPlayback();
+          if (outputMuted) { stopPlayback(); emit("playback-cleared"); }
           break;
         case "duck-ready":
           if (micGate) micGate.duckReady();
