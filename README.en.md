@@ -35,7 +35,7 @@ Real-time voice & vision autonomous desktop agent for Windows 10/11, built with 
 3. Open Settings from the floating capsule, paste one Beijing-region Alibaba Cloud Model Studio API key and save. Expand Advanced Settings to pick separate models for vision, realtime voice, planning, grounding and transcription. More Settings retains individual endpoints, credentials, permissions and budgets.
 4. Press `Alt + Space` for live voice or `Ctrl + Alt + Space` for text input; press **`Esc`** anytime to stop immediately.
 
-See the [Windows User Guide (Chinese)](Windows/README.md), [macOS v0.6.5 Parity Report](docs/Windows-vs-macOS-v0.6.5.md), [rc.4 release notes](docs/RELEASE-NOTES-0.6.5-rc.4.md), [rc.3 notes](docs/RELEASE-NOTES-0.6.5-rc.3.md) and [rc.2 notes](docs/RELEASE-NOTES-0.6.5-rc.2.md).
+See the [Windows User Guide (Chinese)](Windows/README.md), [macOS v0.6.5 Parity Report](docs/Windows-vs-macOS-v0.6.5.md), [rc.5 release notes](docs/RELEASE-NOTES-0.6.5-rc.5.md), [rc.4 notes](docs/RELEASE-NOTES-0.6.5-rc.4.md), [rc.3 notes](docs/RELEASE-NOTES-0.6.5-rc.3.md) and [rc.2 notes](docs/RELEASE-NOTES-0.6.5-rc.2.md).
 
 ---
 

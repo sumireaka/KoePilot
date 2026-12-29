@@ -581,7 +581,7 @@ namespace KoePilot.Windows
                 back.Save(f);
 
                 string statusJson = Program.BuildStatusJson(f, f + ".mem");
-                Check(statusJson.Contains("\"version\":\"0.6.5-rc.4\"") && statusJson.Contains("\"build\":\"0.6.5.4\"") &&
+                Check(statusJson.Contains("\"version\":\"0.6.5-rc.5\"") && statusJson.Contains("\"build\":\"0.6.5.5\"") &&
                     statusJson.Contains("\"voiceprintEnrolled\":false") &&
                     statusJson.Contains("\"visionKeySet\":true") &&
                     !statusJson.Contains("sk-secret-main-key") && !statusJson.Contains("sk-live-secret-key"),
