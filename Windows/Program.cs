@@ -11,7 +11,7 @@ using System.Windows;
 [assembly: AssemblyProduct("KoePilot")]
 [assembly: AssemblyDescription("Windows 桌面实时语音与视觉自主助手")]
 [assembly: AssemblyVersion("0.6.5.0")]
-[assembly: AssemblyFileVersion("0.6.5.3")]
+[assembly: AssemblyFileVersion("0.6.5.4")]
 [assembly: AssemblyInformationalVersion(KoePilot.Windows.Program.Release)]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -19,7 +19,7 @@ namespace KoePilot.Windows
 {
     internal static class Program
     {
-        internal const string Release = "0.6.5-rc.3";
+        internal const string Release = "0.6.5-rc.4";
         [DllImport("kernel32.dll")]
         static extern bool AttachConsole(int dwProcessId);
 

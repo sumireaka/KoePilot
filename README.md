@@ -39,14 +39,15 @@ Windows 10/11 实时语音 + 视觉自主桌面助手，采用 **.NET Framework 
 
 1. 在 [GitHub Releases](https://github.com/sumireaka/KoePilot/releases) 下载对应版本的 **`KoePilot-Windows-<版本>-x64.zip`**，核对 `SHA256SUMS.txt` 后完整解压到独立文件夹。已有 `v0.6.5-rc.2` 的历史发布包仍使用 `AirCue-Windows-*` 命名；请勿把旧包与新源码混用。
 2. 运行新包中的 `KoePilot.exe`（历史 AirCue 包为 `AirCue.exe`）。当前候选版未签名，请核对下载来源与校验值。
-3. 点击悬浮条齿轮打开「模型设置」。北京地域百炼用户在实时 Key 中填一个 Key 后可点「应用推荐方案」自动填写视觉与实时设置；也可自行配置其他服务。主动保存前不会连接。
+3. 点击悬浮条齿轮，粘贴阿里云百炼北京地域的 API Key，点击「保存」。视觉和实时语音会自动使用推荐模型。「高级设置」可以分别选模型，「更多设置」可以配置其他服务、声纹、看屏和费用。
 4. 按 `Alt + 空格` 接通实时语音，或按 `Ctrl + Alt + 空格` 输入任务目标；随时按 **`Esc`** 急停。实时自动看屏默认关闭，需要在设置中主动开启；改变实时模型、服务或共享范围后将重新确认。
 5. 可选安装与开机自启：在解压目录执行 `powershell -ExecutionPolicy Bypass -File .\install.ps1`（加 `-StartWithWindows` 可创建开机启动项）。
 
 详细使用、设置项、声纹录入与验收记录见：
 - [Windows 完整功能与使用手册](Windows/README.md)
 - [macOS v0.6.1–v0.6.5 移植对齐清单](docs/Windows-vs-macOS-v0.6.5.md)
-- [v0.6.5-rc.3 候选版说明](docs/RELEASE-NOTES-0.6.5-rc.3.md)
+- [v0.6.5-rc.4 简洁设置版说明](docs/RELEASE-NOTES-0.6.5-rc.4.md)
+- [v0.6.5-rc.3 历史发布说明](docs/RELEASE-NOTES-0.6.5-rc.3.md)
 - [实时通话 A/B 及实机验收指南](docs/LIVE-ACCEPTANCE.md)
 - [v0.6.5-rc.2 历史发布说明](docs/RELEASE-NOTES-0.6.5-rc.2.md)
 

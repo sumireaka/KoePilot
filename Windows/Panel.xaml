@@ -127,6 +127,45 @@
     <Style x:Key="Caption" TargetType="TextBlock" BasedOn="{StaticResource Note}">
       <Setter Property="Margin" Value="0,9,0,3"/>
     </Style>
+    <Style x:Key="ModelChoice" TargetType="ComboBox">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Margin" Value="0,4"/>
+      <Setter Property="IsEditable" Value="True"/>
+      <Setter Property="IsTextSearchEnabled" Value="False"/>
+      <Setter Property="MaxDropDownHeight" Value="192"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <Border x:Name="Outline" CornerRadius="7" Background="White" BorderBrush="#CDD5E0" BorderThickness="1"/>
+              <TextBox x:Name="PART_EditableTextBox" Background="Transparent" BorderThickness="0" MaxLength="256"
+                       Margin="9,1,32,1" VerticalContentAlignment="Center" Padding="0" Focusable="True"/>
+              <ToggleButton x:Name="Open" HorizontalAlignment="Right" Width="32" Focusable="False" Cursor="Hand"
+                            ClickMode="Press" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="Transparent"><Path Stroke="#41536B" StrokeThickness="1.4" HorizontalAlignment="Center"
+                      VerticalAlignment="Center" Data="M0,0 L4,4 L8,0"/></Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Focusable="False" Placement="Bottom" AllowsTransparency="True">
+                <Border Background="White" CornerRadius="7" Padding="4" BorderThickness="1" BorderBrush="#CDD5E0"
+                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#8DA5C4"/></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#0966DB"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <ControlTemplate x:Key="WindowSelector" TargetType="ComboBox">
       <Grid>
         <ToggleButton x:Name="Toggle" Focusable="False" ClickMode="Press" Cursor="Hand"
@@ -298,8 +337,63 @@
                   Content="&#xE711;" ToolTip="返回悬浮条" AutomationProperties.Name="关闭设置"/>
         </Grid>
 
+        <StackPanel DockPanel.Dock="Bottom" KeyboardNavigation.TabIndex="3">
+          <TextBlock x:Name="SettingsError" Style="{StaticResource Note}" Foreground="#B02A31" Visibility="Collapsed" Margin="0,8,0,0"/>
+          <DockPanel Margin="0,15,0,4" LastChildFill="False">
+            <Button x:Name="Advanced" Style="{StaticResource Bare}" Foreground="#145BB3" Padding="2,0,8,0" AutomationProperties.Name="高级设置">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="AdvancedTitle" Text="高级设置" VerticalAlignment="Center"/>
+                <Path x:Name="AdvancedArrow" Stroke="#145BB3" StrokeThickness="1.4" Data="M0,0 L4,4 L8,0" Margin="7,0,0,0"
+                      VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"/>
+              </StackPanel>
+            </Button>
+            <Button x:Name="ReturnToSimple" Visibility="Collapsed" Style="{StaticResource Bare}" Foreground="#145BB3" Content="返回简洁设置"/>
+            <Button x:Name="Save" Style="{StaticResource Primary}" Content="保存" MinWidth="82" DockPanel.Dock="Right" KeyboardNavigation.TabIndex="5"/>
+            <Button x:Name="Back" Style="{StaticResource Bare}" Content="取消" Padding="13,0" DockPanel.Dock="Right" Margin="0,0,6,0" KeyboardNavigation.TabIndex="4"/>
+          </DockPanel>
+        </StackPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" x:Name="Scroll">
           <StackPanel x:Name="Settings">
+            <StackPanel x:Name="SimpleSettings" Margin="2,6,2,0">
+              <DockPanel Margin="0,0,0,8">
+                <TextBlock x:Name="ProviderLabel" DockPanel.Dock="Right" Style="{StaticResource Note}" Text="阿里云百炼 · 北京"/>
+                <TextBlock Text="API Key" FontSize="14" FontWeight="SemiBold"/>
+              </DockPanel>
+              <Grid>
+                <PasswordBox x:Name="QuickKey" Style="{StaticResource Field}" AutomationProperties.Name="API Key"
+                             Height="40" MaxLength="4096" BorderBrush="#C6D0DF" KeyboardNavigation.TabIndex="0"/>
+                <TextBlock x:Name="KeyPlaceholder" Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                           Foreground="#657285" Text="粘贴百炼 API Key"/>
+              </Grid>
+              <TextBlock x:Name="KeyHint" Style="{StaticResource Note}" Margin="1,8,0,0"
+                         Text="视觉和实时语音共用此密钥，由 Windows 在本机加密保存。"/>
+              <StackPanel x:Name="AdvancedModels" Visibility="Collapsed">
+                <Border Background="#DFE3EB" Height="1" Margin="0,16,0,14"/>
+                <TextBlock Text="模型选择" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="从列表选择，或直接输入模型 ID。" Style="{StaticResource Note}" Margin="0,4,0,6"/>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="102"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <TextBlock Text="视觉执行" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="VisionChoice" Grid.Column="1" Style="{StaticResource ModelChoice}" AutomationProperties.Name="视觉执行模型"/>
+                  <TextBlock Grid.Row="1" Text="实时语音" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="LiveChoice" Grid.Row="1" Grid.Column="1" Style="{StaticResource ModelChoice}" AutomationProperties.Name="实时语音模型"/>
+                  <TextBlock Grid.Row="2" Text="慢脑规划" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="DirectorChoice" Grid.Row="2" Grid.Column="1" Style="{StaticResource ModelChoice}" AutomationProperties.Name="慢脑规划模型"/>
+                  <TextBlock Grid.Row="3" Text="高清定位" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="GroundingChoice" Grid.Row="3" Grid.Column="1" Style="{StaticResource ModelChoice}" AutomationProperties.Name="高清定位模型"/>
+                  <TextBlock Grid.Row="4" Text="外放转写" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="VoiceChoice" Grid.Row="4" Grid.Column="1" Style="{StaticResource ModelChoice}" AutomationProperties.Name="外放云端转写模型"/>
+                </Grid>
+                <TextBlock Style="{StaticResource Note}" Margin="0,5,0,0" Text="选择转写模型后，「听外放」会将音频发送至云端。"/>
+                <Button x:Name="MoreSettings" Style="{StaticResource Bare}" Foreground="#145BB3" HorizontalAlignment="Left" Margin="0,6,0,0"
+                        Padding="0,0,6,0" Content="更多设置  ·  服务地址、声纹与费用  ›"/>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel x:Name="DetailedSettings" Visibility="Collapsed">
             <Border Background="#EAF1FE" CornerRadius="10" Padding="10,8" Margin="0,0,0,12">
               <StackPanel>
                 <DockPanel>
@@ -374,17 +468,6 @@
                 <TextBlock Style="{StaticResource Caption}" Text="实时 API Key · 同地址可一键复用"/>
               </DockPanel>
               <PasswordBox x:Name="LiveKey" Style="{StaticResource Field}" AutomationProperties.Name="实时密钥" MaxLength="4096"/>
-              <Border Background="#EAF3FF" CornerRadius="8" Padding="10" Margin="0,8,0,0">
-                <StackPanel>
-                  <TextBlock Text="百炼北京地域 · 一键入门" FontWeight="SemiBold"/>
-                  <TextBlock Style="{StaticResource Note}" Text="上方只填一个百炼 Key，然后应用推荐方案。不会自动保存、通话或截图。" TextWrapping="Wrap"/>
-                  <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                    <Button x:Name="QwenQuickStart" Style="{StaticResource Bare}" Foreground="#165AC3" Content="应用推荐方案" Padding="4,0"/>
-                    <Button x:Name="CheckQuickConnection" Style="{StaticResource Bare}" Foreground="#165AC3" Content="检查模型列表" Padding="6,0"/>
-                  </StackPanel>
-                  <TextBlock x:Name="QuickStatus" Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                </StackPanel>
-              </Border>
               <StackPanel x:Name="IndependentAsrOption" Margin="0,12,0,0">
                 <CheckBox x:Name="IndependentAsr" IsChecked="True" VerticalContentAlignment="Center"
                           ToolTip="qwen-audio-3.1-asr-flash-streaming">
@@ -433,6 +516,8 @@
                 </StackPanel>
               </Grid>
               <ComboBox x:Name="VisionModelsList" Visibility="Collapsed" Margin="0,6,0,0" FontSize="12" MaxDropDownHeight="180" Template="{StaticResource WindowSelector}"/>
+              <Button x:Name="CheckQuickConnection" Style="{StaticResource Bare}" Foreground="#165AC3" Content="检查模型列表" HorizontalAlignment="Left" Height="28" Padding="0,0,6,0"/>
+              <TextBlock x:Name="QuickStatus" Style="{StaticResource Note}" TextWrapping="Wrap"/>
               <DockPanel Margin="0,10,0,0">
                 <ComboBox x:Name="CoordSpace" AutomationProperties.Name="快脑坐标系" Width="216" Height="28" FontSize="12"
                           DockPanel.Dock="Right" Template="{StaticResource WindowSelector}" SelectedIndex="0">
@@ -607,11 +692,7 @@
             </StackPanel>
 
             <TextBlock Style="{StaticResource Note}" Margin="0,14,0,0" Text="设置由 Windows 当前账户加密保存。更改地址后需重填对应密钥。"/>
-            <TextBlock x:Name="SettingsError" Style="{StaticResource Note}" Foreground="#B02A31" Visibility="Collapsed" Margin="0,8,0,0"/>
-            <DockPanel Margin="0,14,0,4" LastChildFill="False">
-              <Button x:Name="Save" Style="{StaticResource Primary}" Content="保存设置" DockPanel.Dock="Right"/>
-              <Button x:Name="Back" Style="{StaticResource Bare}" Content="取消"/>
-            </DockPanel>
+            </StackPanel>
           </StackPanel>
         </ScrollViewer>
       </DockPanel>
